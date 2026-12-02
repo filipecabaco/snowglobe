@@ -913,6 +913,27 @@ pub fn client_attach(socket: &str) -> Result<u8, String> {
     Ok(0)
 }
 
+/// With ARMLESS_JIT_INVAL_STATS: why each CPU's compiled code was dropped (its own stores, its own
+/// IC IVAU, or the shared ring: another CPU's IC IVAU or a device's DMA), and how many of the
+/// ring's entries were DMA (the guest's page cache refilled from its filesystem). armless prints
+/// this when its CPUs shut down, which a run of snowglobe-vm doesn't wait for: here at its end.
+fn inval_stats(runner: &Runner) {
+    if std::env::var_os("ARMLESS_JIT_INVAL_STATS").is_none() {
+        return;
+    }
+    let cpus = runner.with_cpu(0, |c| c.machine.ncpus);
+    for i in 0..cpus {
+        if let Some(report) = runner.with_cpu(i, |c| c.jit.inval_stats.as_ref().map(|s| s.report(i))) {
+            eprint!("{report}");
+        }
+    }
+    let (ring, dma) = runner.with_cpu(0, |c| {
+        use std::sync::atomic::Ordering::Relaxed;
+        (c.machine.stats[2].load(Relaxed), c.machine.dma_code_invals.load(Relaxed))
+    });
+    eprintln!("jit-inval: machine IC invalidations recorded {ring}, of them DMA {dma}");
+}
+
 /// What the JIT did (SNOWGLOBE_TIMING): how much ran compiled, and how much fell back to the
 /// interpreter from inside compiled code.
 fn jit_stats(runner: &Runner) {
@@ -939,6 +960,7 @@ fn jit_stats(runner: &Runner) {
         insns as f64 / 1e6,
         helpers as f64 / 1e6
     );
+    inval_stats(runner);
     let hist = runner.with_cpu(0, |c| c.jit.helper_hist.clone());
     if let Some(h) = hist {
         let mut top: Vec<_> = h.into_iter().collect();
