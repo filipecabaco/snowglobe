@@ -137,6 +137,9 @@ func Run(o Options, version string) error {
 		runtime = "docker"
 		if !native.DockerAvailable() {
 			runtime = "native" // nothing else could run it
+		} else if native.HardwareHere(version) {
+			// Docker's Linux VM on a Mac has no hypervisor: natively, a kernel runs in hardware
+			runtime = "native"
 		}
 	}
 	if o.Fork && runtime != "native" {

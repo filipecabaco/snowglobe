@@ -21,6 +21,22 @@ snowglobe stop pg</pre>
           <p>Piped input is typed in one line at a time, each waiting until the app goes quiet. Each instance starts
             fresh from the snapshot.</p>
 
+          <h2 class="h3" id="hardware">In hardware</h2>
+          <p>Natively on Apple silicon (Hypervisor.framework), a site that boots a kernel runs on the host's own
+            cores, 10 to 20 times faster than under the JIT. A build on a Mac
+            boots its kernel this way too, even with Docker: a boot that took minutes takes seconds.</p>
+          <ul>
+            <li>It needs a snapshot made in hardware, at the host's counter frequency. A site built before, or built
+              in a container, runs as it did, with the JIT: rebuild it to run it in hardware.</li>
+            <li>The snapshot still runs anywhere else: in the browser, in a container, under the JIT.</li>
+            <li>A container has no hypervisor: use <code>--runtime native</code>.</li>
+            <li>On Linux arm64, KVM (<code>/dev/kvm</code>) is used where it delivers armless's interrupt controller.
+              Under a nested hypervisor (a Lima VM on a Mac) it doesn't, and sites run with the JIT.</li>
+            <li><code>ARMLESS_HV=0</code> keeps the CPUs emulated; <code>ARMLESS_HV=1</code> says why when they
+              can't run in hardware. A <code>snowglobe-vm</code> you build yourself on a Mac needs the hypervisor
+              entitlement: <code>sh internal/tools/runtime/sign-macos.sh</code>.</li>
+          </ul>
+
           <h2 class="h3" id="remote">Sites from a URL</h2>
           <p>A site doesn't have to be local. <code>snowglobe run</code> also takes:</p>
           <ul>

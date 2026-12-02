@@ -342,6 +342,7 @@ pub fn main(args: &Args, bundled: Option<Site>) -> Result<u8, String> {
     if machine::site_gpu(&site) && machine::open_gpu(&site) {
         machine::allow_gpu(&mut policy, &site);
     }
+    crate::hw::allow_kvm(&mut policy, &site);
     let sandboxed = sandbox::apply(&policy)?;
     // Tied to what started it, if that asked: watched once confined, from a thread of its own
     if let Some(line) = crate::lifeline::inherited() {
@@ -376,7 +377,10 @@ pub fn main(args: &Args, bundled: Option<Site>) -> Result<u8, String> {
         std::env::set_var("ARMLESS_JIT_CODE_MB", "64");
     }
     let (ram, without_pages) = image.map(|i| (i.ram, i.state)).unzip();
-    let (vm, clock) = machine::new_vm_on(&spec, &site, true, ram)?;
+    let (mut vm, clock) = machine::new_vm_on(&spec, &site, true, ram)?;
+    // In hardware where it can be; a snapshot made at another counter frequency (under the
+    // emulator, say) goes on with the JIT, which armless decides when the CPUs start (hw.rs)
+    crate::hw::enable_vm(&mut vm);
     let board = vm.board.clone();
     let mut runner = Runner::new(vm, clock, false);
     match without_pages {

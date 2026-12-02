@@ -16,6 +16,7 @@
 
 mod b64;
 mod driver;
+mod hw;
 mod image;
 mod job;
 mod lifeline;
@@ -44,6 +45,7 @@ fn usage() -> ExitCode {
         "usage:
   snowglobe-vm snapshot <system dir> [--memory MB] [--cpus N] [--network none|fetch]
                         [--free-page-reporting]   (the snapshot leaves out memory the guest freed)
+                        [--zstd-level N]   (1 to 19, default 19: the snapshot's compression)
                         [--ready TEXT] [--exercise COMMAND ...] [--sandbox] [--memory-cgroup]
                         [--tunnel [HOST:]PORT=URL ...] [--egress none|internet|private] [--allow-private]
                         [--user PROGRAM --user ARG ... [--user-env NAME=VALUE ...] [--user-cwd DIR] [--user-hostname NAME]]   (no kernel: the program runs on its own)
@@ -60,7 +62,8 @@ fn usage() -> ExitCode {
                    [--egress none|https|internet|private] [--status-file PATH]
   (a bundle takes run's flags itself: ./site --workspace DIR --cmd COMMAND)
   snowglobe-vm exec [--socket PATH] <command>
-  snowglobe-vm attach [--socket PATH]"
+  snowglobe-vm attach [--socket PATH]
+  snowglobe-vm hw-check   (exit 0 if a kernel's CPUs run in hardware here; ARMLESS_HV=0 turns that off)"
     );
     ExitCode::from(2)
 }
@@ -117,6 +120,8 @@ fn main() -> ExitCode {
     // What started this (the daemon, a build) may have tied this process to its own life: taken
     // now, before any thread, and watched where each command can (lifeline.rs)
     lifeline::take_inherited();
+    // ARMLESS_HV, before any thread too: whether a kernel's CPUs go in hardware (hw.rs)
+    hw::take_env();
     // A bundle runs the site it carries: its arguments are run's (exec and attach still work)
     if let Some(site) = site::Site::this_bundle() {
         if !matches!(args.first().map(String::as_str), Some("exec" | "attach")) {
@@ -132,10 +137,14 @@ fn main() -> ExitCode {
             if let Some(line) = lifeline::inherited() {
                 lifeline::watch(line, || lifeline::stop("the build that started this snapshot"));
             }
-            Args::parse(rest, &["memory", "cpus", "build-cpus", "network", "ready", "exercise", "cols", "rows", "tunnel", "user", "user-env", "user-cwd", "user-hostname"])
+            Args::parse(rest, &["memory", "cpus", "build-cpus", "network", "ready", "exercise", "cols", "rows", "tunnel", "user", "user-env", "user-cwd", "user-hostname", "zstd-level"])
                 .and_then(|a| snapshot::main(&a))
         },
         "run" => Args::parse(rest, RUN_FLAGS).and_then(|a| run::main(&a, None)),
+        "hw-check" => hw::check().map(|ok| {
+            println!("{ok}");
+            0
+        }),
         "sandbox-check" if rest.iter().any(|a| a == "--job") => sandbox::check_job(),
         "sandbox-check" => sandbox::check(rest.iter().any(|a| a == "--forked")),
         "exec" => {
