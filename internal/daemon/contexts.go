@@ -201,7 +201,10 @@ func extractContext(r io.Reader, name, dir string, maxBytes int64) (*ContextUplo
 			}
 			hash := sha256.New()
 			n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(tr, maxBytes-up.Bytes+1))
-			f.Close() //nolint:errcheck,gosec // BUG: a file of the context that fails to close may be left short, and the build reads it as complete
+			// A failed close (a full disk) leaves the file short: the build would read it as complete
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
 			if err != nil {
 				return nil, err
 			}

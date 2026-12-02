@@ -274,12 +274,17 @@ func (c *Client) Upload(site string) (string, error) {
 		Error string `json:"error"`
 	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	json.Unmarshal(data, &out) //nolint:errcheck,gosec // BUG: a 2xx answer whose body is not JSON is taken as an upload to an empty site, with no error
+	// An error's body may be plain text (a proxy's, say): its text is the message then
+	jsonErr := json.Unmarshal(data, &out)
 	if resp.StatusCode >= 300 {
 		if out.Error == "" {
 			out.Error = strings.TrimSpace(string(data))
 		}
 		return "", &apiError{status: resp.StatusCode, msg: out.Error}
+	}
+	// A success says where the site went: without that, the upload can't be used
+	if jsonErr != nil || out.Site == "" {
+		return "", fmt.Errorf("daemon %s: uploading %s: an answer that names no site: %q", c.Addr, site, strings.TrimSpace(string(data)))
 	}
 	return out.Site, nil
 }

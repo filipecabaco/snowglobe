@@ -33,13 +33,21 @@ func NewRegistry(dir string) *Registry { return &Registry{dir: dir} }
 
 func (r *Registry) path() string { return filepath.Join(r.dir, "fleets.json") }
 
-func (r *Registry) load() []Entry {
+// load is the added fleets: none before the first is added, and an error for a fleets.json that
+// can't be read or doesn't parse, so that it is never saved over (it would drop every entry).
+func (r *Registry) load() ([]Entry, error) {
 	var es []Entry
 	data, err := os.ReadFile(r.path())
-	if err == nil {
-		json.Unmarshal(data, &es) //nolint:errcheck,gosec // BUG: a fleets.json that does not parse reads as no fleets, and the next save overwrites it, dropping every entry
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	return es
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &es); err != nil {
+		return nil, fmt.Errorf("%s: %w", r.path(), err)
+	}
+	return es, nil
 }
 
 func (r *Registry) save(es []Entry) error {
@@ -56,7 +64,9 @@ func (r *Registry) save(es []Entry) error {
 func (r *Registry) File(name string) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, e := range r.load() {
+	// A registry that can't be read knows no file: what would then add one refuses (load's error)
+	es, _ := r.load()
+	for _, e := range es {
 		if e.Name == name {
 			return e.File, true
 		}
@@ -75,7 +85,10 @@ func (r *Registry) Add(path string) (*Entry, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	es := r.load()
+	es, err := r.load()
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range es {
 		if e.Name == f.Name {
 			if e.File == path {
@@ -113,7 +126,8 @@ func (r *Registry) Write(name, text string) (*Entry, error) {
 	if err == nil && f.Name != name {
 		// No name in it: the directory's, which a new fleet's is; an added file's may differ
 		text = fmt.Sprintf("name = %q\n", name) + text
-		os.WriteFile(tmp, []byte(text), 0o600) //nolint:errcheck,gosec // BUG: if this write fails the file is still renamed into place, without the name line the fleet is known by
+		// Not put in place without the name line the fleet is known by
+		err = os.WriteFile(tmp, []byte(text), 0o600) //nolint:gosec // G703: tmp is in the fleet's own directory, whose name nameRE checked
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -127,15 +141,22 @@ func (r *Registry) Write(name, text string) (*Entry, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	es, err := r.load()
+	if err != nil {
+		return nil, err
+	}
 	e := Entry{Name: name, File: path}
-	return &e, r.save(append(r.load(), e))
+	return &e, r.save(append(es, e))
 }
 
 // Forget drops fleet name from the list (its file stays where it is, unless the daemon wrote it).
 func (r *Registry) Forget(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	es := r.load()
+	es, err := r.load()
+	if err != nil {
+		return err
+	}
 	for i, e := range es {
 		if e.Name == name {
 			if strings.HasPrefix(e.File, filepath.Join(r.dir, "fleets")+string(filepath.Separator)) {
@@ -151,8 +172,11 @@ func (r *Registry) Forget(name string) error {
 // what of it the daemon has and what its plan would do.
 func (r *Registry) Fleets(api API) ([]daemon.FleetInfo, error) {
 	r.mu.Lock()
-	es := r.load()
+	es, err := r.load()
 	r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	counts, err := labelled(api)
 	if err != nil {
 		return nil, err

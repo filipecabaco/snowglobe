@@ -286,8 +286,10 @@ func untar(r io.Reader, dir string) error {
 				return err
 			}
 			_, err = io.Copy(f, tr) //nolint:gosec // a plain tar, not compressed: it writes what the user asked to copy out
-			//nolint:errcheck,gosec // BUG: a failed close of a file just written is not reported, so the copy can be short and still succeed
-			f.Close()
+			// A failed close (a full disk) leaves the file short: the copy didn't succeed
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
 			if err != nil {
 				return err
 			}

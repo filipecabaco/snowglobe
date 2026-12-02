@@ -389,10 +389,37 @@ func FromArchive(archive, dir string) (*Image, error) {
 	return FromTar(r, archive, dir)
 }
 
+// maxImageGB is the most an image may unpack to, in GiB, unless SNOWGLOBE_MAX_IMAGE_GB says
+// otherwise: far more than any site's image, and a stop to an archive or layer whose entries say
+// they are huge (a disk filled by an image someone else chose, on a daemon or a build service).
+const maxImageGB = 64
+
+// budget is what an image may still unpack to (FromTar, Flatten): a copy past it fails.
+type budget struct{ left, max int64 }
+
+func newBudget() *budget {
+	gb := int64(maxImageGB)
+	if v, err := strconv.ParseInt(os.Getenv("SNOWGLOBE_MAX_IMAGE_GB"), 10, 64); err == nil && v > 0 {
+		gb = v
+	}
+	return &budget{left: gb << 30, max: gb << 30}
+}
+
+// copy copies src to dst, and fails once the image has unpacked to more than its budget.
+func (b *budget) copy(dst io.Writer, src io.Reader) error {
+	n, err := io.Copy(dst, io.LimitReader(src, b.left+1))
+	b.left -= n
+	if err == nil && b.left < 0 {
+		err = fmt.Errorf("the image unpacks to more than %d GiB (SNOWGLOBE_MAX_IMAGE_GB raises it)", b.max>>30)
+	}
+	return err
+}
+
 // FromTar reads an image archive as a tar stream (archive names it in errors), e.g. `docker
 // save`'s output: unpacked into dir, which the layers read from.
 func FromTar(r io.Reader, archive, dir string) (*Image, error) {
 	tr := tar.NewReader(r)
+	left := newBudget()
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -413,10 +440,14 @@ func FromTar(r io.Reader, archive, dir string) (*Image, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, err = io.Copy(out, tr) //nolint:gosec // BUG: G110, no limit on what an entry unpacks to: a hostile archive can fill the disk (the path is safe: cleaned under dir)
-		out.Close()               //nolint:errcheck,gosec // BUG: a failed close of the file just written (a full disk) goes unnoticed
+		// Within the image's budget (the path is safe already: cleaned under dir), and a failed
+		// close (a full disk) is the copy's failure
+		err = left.copy(out, tr)
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %s: %w", archive, name, err)
 		}
 	}
 	// The archive names its config and layers: within dir, as it was unpacked, whatever the names say
@@ -530,6 +561,7 @@ type node struct {
 func Flatten(layers []Layer, tmp string, w io.Writer) error {
 	nodes := map[string]*node{}
 	files := 0
+	left := newBudget() // what every layer's files may unpack to, together
 	remove := func(p string, below int, self bool) {
 		for k, n := range nodes {
 			if n.layer >= below {
@@ -588,8 +620,11 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 					_ = r.Close()
 					return err
 				}
-				_, err = io.Copy(f, tr) //nolint:gosec // BUG: G110, no limit on what a layer entry decompresses to: a hostile layer can fill tmp
-				f.Close()               //nolint:errcheck,gosec // BUG: a failed close of the file just written (a full disk) goes unnoticed
+				// Within the image's budget, and a failed close (a full disk) is the copy's failure
+				err = left.copy(f, tr)
+				if cerr := f.Close(); err == nil {
+					err = cerr
+				}
 				if err != nil {
 					_ = r.Close()
 					return fmt.Errorf("layer %d: %s: %w", i+1, name, err)
