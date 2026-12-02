@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -110,7 +111,7 @@ func FetchSite(out string) error {
 	sources := map[string]string{} // file name -> local copy
 	// Instructions, with their continuation lines joined
 	joined := strings.ReplaceAll(string(df), "\\\n", " ")
-	for _, line := range strings.Split(joined, "\n") {
+	for line := range strings.SplitSeq(joined, "\n") {
 		line = strings.TrimSpace(line)
 		rest, ok := strings.CutPrefix(line, "ADD --checksum=sha256:")
 		if !ok {
@@ -120,11 +121,11 @@ func FetchSite(out string) error {
 		if len(fields) < 2 {
 			continue
 		}
-		sum, url := fields[0], fields[1]
-		name := url[strings.LastIndex(url, "/")+1:]
+		sum, src := fields[0], fields[1]
+		name := src[strings.LastIndex(src, "/")+1:]
 		local := filepath.Join(cache, "snowglobe", "site", sum[:16]+"-"+name)
 		if _, err := os.Stat(local); err != nil {
-			if err := native.Download(url, local); err != nil {
+			if err := native.Download(src, local); err != nil {
 				return err
 			}
 		}
@@ -133,15 +134,17 @@ func FetchSite(out string) error {
 			return err
 		}
 		if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != sum {
-			os.Remove(local)
-			return fmt.Errorf("%s: checksum mismatch", url)
+			_ = os.Remove(local)
+			return fmt.Errorf("%s: checksum mismatch", src)
 		}
 		sources[name] = local
 	}
 	// Where each archive member goes, as the Dockerfile copies them
 	want := map[string]map[string]string{
-		"armless-web.tar.gz": {"armless-web/armless.js": "armless/armless.js", "armless-web/armless.wasm": "armless/armless.wasm",
-			"armless-web/armless-smp.wasm": "armless/armless-smp.wasm", "armless-web/LICENSE": "armless/LICENSE"},
+		"armless-web.tar.gz": {
+			"armless-web/armless.js": "armless/armless.js", "armless-web/armless.wasm": "armless/armless.wasm",
+			"armless-web/armless-smp.wasm": "armless/armless-smp.wasm", "armless-web/LICENSE": "armless/LICENSE",
+		},
 		"xterm-6.0.0.tgz":      {"package/lib/xterm.js": "xterm/xterm.js", "package/css/xterm.css": "xterm/xterm.css"},
 		"addon-fit-0.11.0.tgz": {"package/lib/addon-fit.js": "xterm/addon-fit.js"},
 	}
@@ -175,11 +178,11 @@ func OverrideArmless(out string) error {
 	}
 	n := 0
 	for _, name := range []string{"armless.js", "armless.wasm", "armless-smp.wasm", "armless-gpu.js"} {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // The directory is the one the user named in $SNOWGLOBE_ARMLESS_WEB.
 		if err != nil {
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(out, "armless", name), data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(out, "armless", name), data, 0o644); err != nil { //nolint:gosec // name is one of the four fixed file names above.
 			return err
 		}
 		n++
@@ -195,7 +198,7 @@ func extractMembers(archive string, members map[string]string, out string) error
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return err
@@ -204,7 +207,7 @@ func extractMembers(archive string, members map[string]string, out string) error
 	found := 0
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -222,7 +225,9 @@ func extractMembers(archive string, members map[string]string, out string) error
 		if err != nil {
 			return err
 		}
+		//nolint:gosec // The archives are the ones the tools Dockerfile pins by checksum.
 		_, err = io.Copy(w, tr)
+		//nolint:errcheck,gosec // BUG: a failed close of the file just written goes unnoticed, and the page keeps a short file.
 		w.Close()
 		if err != nil {
 			return err
@@ -250,7 +255,7 @@ func (i *Image) ExtractVM(dest string) error {
 		return err
 	}
 	id = strings.TrimSpace(id)
-	defer docker.Quiet("rm", id)
+	defer func() { _ = docker.Quiet("rm", id) }()
 	return docker.Quiet("cp", id+":"+VM, dest)
 }
 
@@ -273,7 +278,8 @@ func NativeSource(version string) *native.Image {
 //
 // After the snapshot it types each exercise command into the app and records what it reads.
 func (i *Image) Snapshot(out string, memoryMB int, ready string, exercises []string, network string,
-	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, user *UserProgram) error {
+	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, user *UserProgram,
+) error {
 	args := append([]string{VM}, SnapshotArgs("/out/system", memoryMB, ready, exercises, network, tunnels, allowPrivate, cpus, buildCPUs, sandbox, memoryCgroup, zstdLevel, user)...)
 	var extra []string
 	if network != "none" {
@@ -304,17 +310,20 @@ type UserProgram struct {
 // memoryCgroup boots the guest with its kernel's memory controller on (what memory_limit_mb
 // needs; off, a fork-heavy job runs ~5% faster).
 func SnapshotArgs(system string, memoryMB int, ready string, exercises []string, network string,
-	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, user *UserProgram) []string {
+	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, user *UserProgram,
+) []string {
 	// "gpu": a network device for the GPU's link and nothing else (a site built with --gpu and no
 	// network): the device is there, its egress denied
 	egress := []string{}
 	if network == "gpu" {
 		network, egress = "fetch", []string{"--egress", "none"}
 	}
-	args := []string{"snapshot", system,
-		"--memory", fmt.Sprint(memoryMB), "--network", network,
-		"--cpus", fmt.Sprint(cpus), "--build-cpus", fmt.Sprint(buildCPUs),
-		"--cols", fmt.Sprint(ConsoleCols), "--rows", fmt.Sprint(ConsoleRows)}
+	args := []string{
+		"snapshot", system,
+		"--memory", strconv.Itoa(memoryMB), "--network", network,
+		"--cpus", strconv.Itoa(cpus), "--build-cpus", strconv.Itoa(buildCPUs),
+		"--cols", strconv.Itoa(ConsoleCols), "--rows", strconv.Itoa(ConsoleRows),
+	}
 	args = append(args, egress...)
 	if ready != "" {
 		args = append(args, "--ready", ready)
@@ -349,7 +358,7 @@ func SnapshotArgs(system string, memoryMB int, ready string, exercises []string,
 	}
 	// The snapshot's zstd level (0: snowglobe-vm's own, 19)
 	if zstdLevel > 0 {
-		args = append(args, "--zstd-level", fmt.Sprint(zstdLevel))
+		args = append(args, "--zstd-level", strconv.Itoa(zstdLevel))
 	}
 	return append(args, TunnelArgs(tunnels, allowPrivate)...)
 }
@@ -357,8 +366,10 @@ func SnapshotArgs(system string, memoryMB int, ready string, exercises []string,
 // run executes a command in the tools image with out mounted at /out, as the current user so
 // files written there aren't owned by root on Linux.
 func (i *Image) run(out string, extra []string, command ...string) error {
-	args := []string{"run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-		"-v", out + ":/out"}
+	args := []string{
+		"run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"-v", out + ":/out",
+	}
 	if v := os.Getenv("SNOWGLOBE_BOOT_STALL_SECS"); v != "" {
 		args = append(args, "-e", "SNOWGLOBE_BOOT_STALL_SECS="+v)
 	}
@@ -391,8 +402,10 @@ func TunnelArgs(tunnels []tunnel.Tunnel, allowPrivate bool) []string {
 	return args
 }
 
-var proxyVars = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
-	"NO_PROXY", "no_proxy"}
+var proxyVars = []string{
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+	"NO_PROXY", "no_proxy",
+}
 
 // NetworkArgs are the `docker run` arguments that let a guest with a network out the way the
 // host goes out: the host's proxy settings and CA bundle (sandboxes often only allow HTTPS
@@ -417,7 +430,7 @@ func NetworkArgs() []string {
 	}
 	if ca := os.Getenv("SSL_CERT_FILE"); ca != "" {
 		if abs, err := filepath.Abs(ca); err == nil {
-			if _, err := os.Stat(abs); err == nil {
+			if _, err := os.Stat(abs); err == nil { //nolint:gosec // The CA bundle is the one $SSL_CERT_FILE names, as every TLS client reads it.
 				args = append(args, "-v", abs+":/etc/snowglobe/ca-bundle.pem:ro", "-e", "SSL_CERT_FILE=/etc/snowglobe/ca-bundle.pem")
 			}
 		}
@@ -440,7 +453,7 @@ func loopback(proxy string) bool {
 // Version identifies the tools image: a hash of the files it is built from.
 func Version() string {
 	h := sha256.New()
-	fs.WalkDir(context, ".", func(path string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(context, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}

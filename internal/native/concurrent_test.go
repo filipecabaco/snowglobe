@@ -1,9 +1,7 @@
 package native
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,23 +13,15 @@ import (
 // cache path: each lands whole, never one's half-written copy kept as the runtime.
 func TestExtractsOfOneRuntimeAtOnceEachLandWhole(t *testing.T) {
 	body := bytes.Repeat([]byte("snowglobe-vm "), 1<<17)
-	var archive bytes.Buffer
-	gz := gzip.NewWriter(&archive)
-	tw := tar.NewWriter(gz)
-	tw.WriteHeader(&tar.Header{Name: "x/snowglobe-vm", Mode: 0o755, Size: int64(len(body))})
-	tw.Write(body)
-	tw.Close()
-	gz.Close()
+	archive := tarGz(t, "x/snowglobe-vm", 0o755, body)
 	dest := filepath.Join(t.TempDir(), "rt", "snowglobe-vm")
-	for round := 0; round < 5; round++ {
+	for round := range 5 {
 		var wg sync.WaitGroup
 		errs := make(chan error, 8)
 		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs <- Extract(bytes.NewReader(archive.Bytes()), "x/snowglobe-vm", dest)
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)
@@ -57,7 +47,7 @@ func TestToolsImageCopiesAtOnceEachLandWhole(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		for i := 0; i < len(body); i += 1 << 12 {
 			if _, err := f.Write(body[i : i+1<<12]); err != nil {
 				return err
@@ -69,13 +59,11 @@ func TestToolsImageCopiesAtOnceEachLandWhole(t *testing.T) {
 	errs := make(chan error, 8)
 	paths := make(chan string, 8)
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			p, err := For("dev", "linux", runtime.GOARCH, img)
 			errs <- err
 			paths <- p
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

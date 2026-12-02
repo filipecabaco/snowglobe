@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -19,7 +20,7 @@ func unixPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 	}
 	conn := func(fd int) *net.UnixConn {
 		f := os.NewFile(uintptr(fd), "pair")
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		c, err := net.FileConn(f)
 		if err != nil {
 			t.Fatal(err)
@@ -31,9 +32,9 @@ func unixPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 
 // closedWithin says whether c's peer closed (c reads EOF) within d.
 func closedWithin(c net.Conn, d time.Duration) bool {
-	c.SetReadDeadline(time.Now().Add(d))
+	_ = c.SetReadDeadline(time.Now().Add(d))
 	_, err := c.Read(make([]byte, 1))
-	return err == io.EOF
+	return errors.Is(err, io.EOF)
 }
 
 func TestTheDaemonKeepsItsCopyOfAConnectionUntilTheMachineGotIt(t *testing.T) {
@@ -82,7 +83,7 @@ func TestALinkChannelIsForAMachineWithLinksOnlyAndGoesWithIt(t *testing.T) {
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "py"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("py")
+	defer func() { _ = d.c.RemoveTemplate("py") }()
 	for _, n := range []string{"app", "db", "lone"} {
 		if _, err := d.c.Up(Up{Template: "py", Name: n}); err != nil {
 			t.Fatal(err)
@@ -146,7 +147,7 @@ func TestAMachineWithNoLinkChannelStillGetsItsLinksAndTheDaemonSaysWhy(t *testin
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "py"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("py")
+	defer func() { _ = d.c.RemoveTemplate("py") }()
 	for _, n := range []string{"app", "db"} {
 		if _, err := d.c.Up(Up{Template: "py", Name: n}); err != nil {
 			t.Fatal(err)
@@ -157,7 +158,9 @@ func TestAMachineWithNoLinkChannelStillGetsItsLinksAndTheDaemonSaysWhy(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(m.Socket+".nolinker", nil, 0o600)
+	if err := os.WriteFile(m.Socket+".nolinker", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	events, cancel := collect(t, d.c, 0)
 	defer cancel()
 	if _, err := d.c.AddLink(Link{From: "app", To: "db", Port: 5432, As: "db.internal"}); err != nil {

@@ -60,7 +60,7 @@ func TestClientRefusesARedirectToThisHost(t *testing.T) {
 	c := Client(0)
 	resp, err := c.Get(outside.URL)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatal("the redirect's own server is on loopback too: refused before it")
 	}
 }

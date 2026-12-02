@@ -1,6 +1,7 @@
 package site
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -38,8 +39,10 @@ func fakeSite(t *testing.T, root, name string, run map[string]any, armless strin
 }
 
 func agentRun(purpose string, cpus int, exposed ...string) map[string]any {
-	return map[string]any{"title": purpose + " in the browser", "memory_mb": 512, "network": "none", "cpus": cpus,
-		"agent": map[string]any{"purpose": purpose, "sample": "echo " + purpose, "exposed_to": exposed}}
+	return map[string]any{
+		"title": purpose + " in the browser", "memory_mb": 512, "network": "none", "cpus": cpus,
+		"agent": map[string]any{"purpose": purpose, "sample": "echo " + purpose, "exposed_to": exposed},
+	}
 }
 
 // A site built for the agent page alone (a network its image's own page lacks) is listed under the
@@ -78,7 +81,7 @@ func TestWriteAgentPageNamedMachine(t *testing.T) {
 	os.RemoveAll(filepath.Join(root, "other"))
 	run["agent"].(map[string]any)["name"] = "Py/x"
 	data, _ := json.Marshal(run)
-	os.WriteFile(filepath.Join(root, "python-agent", "run.json"), data, 0o644)
+	mustWrite(t, filepath.Join(root, "python-agent", "run.json"), data)
 	if _, err := WriteAgentPage(root); err == nil {
 		t.Errorf("a bad agent name accepted")
 	}
@@ -175,14 +178,14 @@ func TestWriteAgentPage(t *testing.T) {
 	// The page's scripts, from snowglobe itself
 	for name, want := range AgentScripts() {
 		got, err := os.ReadFile(filepath.Join(root, AgentDir, name))
-		if err != nil || string(got) != string(want) {
+		if err != nil || !bytes.Equal(got, want) {
 			t.Errorf("%s not written as embedded: %v", name, err)
 		}
 	}
 	// The fleet page has the same machines and scripts beside it, and its own
 	for name, want := range FleetScripts() {
 		got, err := os.ReadFile(filepath.Join(root, FleetDir, name))
-		if err != nil || string(got) != string(want) {
+		if err != nil || !bytes.Equal(got, want) {
 			t.Errorf("fleet/%s not written as embedded: %v", name, err)
 		}
 	}
@@ -192,17 +195,17 @@ func TestWriteAgentPage(t *testing.T) {
 		}
 	}
 	fleetRuntimes, _ := os.ReadFile(filepath.Join(root, FleetDir, RuntimesFile))
-	if string(fleetRuntimes) != string(data) {
+	if !bytes.Equal(fleetRuntimes, data) {
 		t.Errorf("fleet/runtimes.json differs from agent/runtimes.json")
 	}
 	for name, want := range AppHostScripts() {
 		got, err := os.ReadFile(filepath.Join(root, AppHostDir, name))
-		if err != nil || string(got) != string(want) {
+		if err != nil || !bytes.Equal(got, want) {
 			t.Errorf("apphost/%s not written as embedded: %v", name, err)
 		}
 	}
 	appHostRuntimes, _ := os.ReadFile(filepath.Join(root, AppHostDir, RuntimesFile))
-	if string(appHostRuntimes) != string(data) {
+	if !bytes.Equal(appHostRuntimes, data) {
 		t.Errorf("apphost/runtimes.json differs from agent/runtimes.json")
 	}
 	// The old addresses go to the page, preselecting
@@ -237,8 +240,8 @@ func TestWriteAgentPage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, AgentDir, "notes.txt"), []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Join(root, AgentDir, "keep"), 0o755)
-	os.WriteFile(filepath.Join(root, AgentDir, "keep", "index.html"), []byte("<p>someone's own page</p>"), 0o644)
+	mustMkdir(t, filepath.Join(root, AgentDir, "keep"))
+	mustWrite(t, filepath.Join(root, AgentDir, "keep", "index.html"), []byte("<p>someone's own page</p>"))
 	os.RemoveAll(filepath.Join(root, "duckdb"))
 	os.RemoveAll(filepath.Join(root, "java"))
 	if again, err := WriteAgentPage(root); err != nil || len(again) != 1 {
@@ -253,7 +256,9 @@ func TestWriteAgentPage(t *testing.T) {
 		}
 	}
 	data, _ = os.ReadFile(filepath.Join(root, AgentDir, RuntimesFile))
-	json.Unmarshal(data, &man)
+	if err := json.Unmarshal(data, &man); err != nil {
+		t.Fatal(err)
+	}
 	if strings.Join(man.ExposedTo, ",") != "https://chatgpt.com" {
 		t.Errorf("exposed to, python alone: %v", man.ExposedTo)
 	}
@@ -284,8 +289,10 @@ func TestWriteAgentPageOneMachinePerSource(t *testing.T) {
 	if !strings.Contains(string(page), `href="../agent/?runtime=supabase"`) {
 		t.Errorf("supabase-1cpu's link: %s", page)
 	}
-	for source, want := range map[string]string{"examples/supabase": "supabase", "examples/supabase/": "supabase", "./supabase.tar": "supabase",
-		"ghcr.io/me/web:1.2": "web", "localhost:5000/web": "web", "x.tar.zst": "x"} {
+	for source, want := range map[string]string{
+		"examples/supabase": "supabase", "examples/supabase/": "supabase", "./supabase.tar": "supabase",
+		"ghcr.io/me/web:1.2": "web", "localhost:5000/web": "web", "x.tar.zst": "x",
+	} {
 		if got := sourceName(source); got != want {
 			t.Errorf("sourceName(%q) = %q, want %q", source, got, want)
 		}
@@ -316,7 +323,7 @@ func TestWriteAgentPageRefuses(t *testing.T) {
 	t.Run("a symlinked fleet directory", func(t *testing.T) {
 		root := t.TempDir()
 		fakeSite(t, root, "a", agentRun("A", 1), "x")
-		os.Symlink(t.TempDir(), filepath.Join(root, FleetDir))
+		mustSymlink(t, t.TempDir(), filepath.Join(root, FleetDir))
 		if _, err := WriteAgentPage(root); err == nil || !strings.Contains(err.Error(), "symlink") {
 			t.Errorf("err %v", err)
 		}
@@ -339,7 +346,7 @@ func TestWriteAgentPageRefuses(t *testing.T) {
 	t.Run("a symlink", func(t *testing.T) {
 		root := t.TempDir()
 		fakeSite(t, root, "a", agentRun("A", 1), "x")
-		os.Symlink(t.TempDir(), filepath.Join(root, AgentDir))
+		mustSymlink(t, t.TempDir(), filepath.Join(root, AgentDir))
 		if _, err := WriteAgentPage(root); err == nil || !strings.Contains(err.Error(), "symlink") {
 			t.Errorf("err %v", err)
 		}
@@ -347,7 +354,7 @@ func TestWriteAgentPageRefuses(t *testing.T) {
 	t.Run("no blob location", func(t *testing.T) {
 		root := t.TempDir()
 		fakeSite(t, root, "a", agentRun("A", 1), "x")
-		os.WriteFile(filepath.Join(root, "a", "index.html"), []byte("<html>"), 0o644)
+		mustWrite(t, filepath.Join(root, "a", "index.html"), []byte("<html>"))
 		if _, err := WriteAgentPage(root); err == nil || !strings.Contains(err.Error(), "baseurl") {
 			t.Errorf("err %v", err)
 		}
@@ -370,7 +377,7 @@ func TestTheDemoSiteHasEveryAgentRuntimeOnTheAgentPage(t *testing.T) {
 		t.Fatal("no DEMOS in mise.toml")
 	}
 	inDemos := map[string]bool{}
-	for _, d := range strings.Fields(string(demos[1])) {
+	for d := range strings.FieldsSeq(string(demos[1])) {
 		inDemos[d] = true
 	}
 	llms, err := os.ReadFile(filepath.Join(repo, "site", "static", "llms.txt"))

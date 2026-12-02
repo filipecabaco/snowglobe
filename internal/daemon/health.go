@@ -76,7 +76,7 @@ type ReplicaHealth struct {
 	Failures int       `json:"failures,omitempty"`
 	// What the last check found, and when
 	Last    string    `json:"last,omitempty"`
-	Checked time.Time `json:"checked,omitempty"`
+	Checked time.Time `json:"checked,omitempty"` //nolint:modernize // omitzero would drop a zero "checked" from the JSON, which today has it; a change clients see
 }
 
 // Replica health states
@@ -221,7 +221,7 @@ func (h *Health) describe() string {
 // parseStatus reads "200-399" or "200,204,300-399" as ranges.
 func parseStatus(spec string) ([][2]int, error) {
 	var out [][2]int
-	for _, part := range strings.Split(spec, ",") {
+	for part := range strings.SplitSeq(spec, ",") {
 		part = strings.TrimSpace(part)
 		lo, hi, isRange := strings.Cut(part, "-")
 		a, err := strconv.Atoi(strings.TrimSpace(lo))
@@ -267,7 +267,7 @@ func checkHTTP(ctx context.Context, sock string, c HTTPCheck) (bool, string) {
 	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://localhost:%d%s", c.Port, c.Path), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://localhost:%d%s", c.Port, c.Path), http.NoBody)
 	if err != nil {
 		return false, fmt.Sprintf("%s: %v", what, err)
 	}
@@ -279,8 +279,8 @@ func checkHTTP(ctx context.Context, sock string, c HTTPCheck) (bool, string) {
 		}
 		return false, fmt.Sprintf("%s: %v", what, err)
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
 	return statusOK(c.Status, resp.StatusCode), fmt.Sprintf("%s: %d", what, resp.StatusCode)
 }
 
@@ -291,7 +291,7 @@ func connectGuest(ctx context.Context, sock string, port int) (net.Conn, error) 
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
+	go func() { //nolint:contextcheck // control.Connect takes no context: the select below lets go of it when ctx is done
 		c, err := control.Connect(sock, port)
 		ch <- result{c, err}
 	}()
@@ -301,7 +301,7 @@ func connectGuest(ctx context.Context, sock string, port int) (net.Conn, error) 
 	case <-ctx.Done():
 		go func() {
 			if r := <-ch; r.c != nil {
-				r.c.Close()
+				_ = r.c.Close()
 			}
 		}()
 		return nil, ctx.Err()
@@ -473,7 +473,7 @@ func (s *Server) watch(svc Service, m Machine) {
 // newHealthLocked starts a replica's (or machine's) health record. s.svc.mu is held.
 func (s *Server) newHealthLocked(service, machine string) *replicaHealth {
 	now := time.Now()
-	h := &replicaHealth{ReplicaHealth: ReplicaHealth{State: Starting, Since: now}, service: service, started: now, ready: make(chan struct{})}
+	h := &replicaHealth{State: Starting, Since: now, service: service, started: now, ready: make(chan struct{})}
 	s.svc.health[machine] = h
 	return h
 }
@@ -500,11 +500,12 @@ func (s *Server) outLocked(machine string) bool {
 func (s *Server) inService(rs []Machine) (in, out []Machine) {
 	s.svc.mu.Lock()
 	defer s.svc.mu.Unlock()
-	for _, m := range rs {
+	for i := range rs {
+		m := &rs[i]
 		if s.outLocked(m.Name) {
-			out = append(out, m)
+			out = append(out, *m)
 		} else {
-			in = append(in, m)
+			in = append(in, *m)
 		}
 	}
 	return in, out
@@ -558,19 +559,24 @@ func (s *Server) probe() {
 	var svcs []watched
 	for _, svc := range s.st.Services {
 		if h := s.serviceHealthLocked(svc); h != nil {
-			svcs = append(svcs, watched{kind: KindService, name: svc.Name, health: *h, svc: *svc,
-				supervised: s.supervisorOfLocked(KindService, svc.Name) != nil})
+			svcs = append(svcs, watched{
+				kind: KindService, name: svc.Name, health: *h, svc: *svc,
+				supervised: s.supervisorOfLocked(KindService, svc.Name) != nil,
+			})
 		}
 	}
 	for _, m := range s.st.Machines {
 		if h := s.machineHealthLocked(m); h != nil {
-			targets = append(targets, target{w: watched{kind: KindMachine, name: m.Name, health: *h, expires: m.Expires,
-				supervised: s.supervisorOfLocked(KindMachine, m.Name) != nil}, rs: []Machine{*m}})
+			targets = append(targets, target{w: watched{
+				kind: KindMachine, name: m.Name, health: *h, expires: m.Expires,
+				supervised: s.supervisorOfLocked(KindMachine, m.Name) != nil,
+			}, rs: []Machine{*m}})
 		}
 	}
 	s.mu.Unlock()
-	for _, w := range svcs {
-		targets = append(targets, target{w: w, rs: s.replicas(w.name)})
+	for i := range svcs {
+		w := &svcs[i]
+		targets = append(targets, target{w: *w, rs: s.replicas(w.name)})
 	}
 	now := time.Now()
 	type job struct {
@@ -581,19 +587,22 @@ func (s *Server) probe() {
 	var probes, heals []job
 	live := map[string]bool{}
 	keys := map[string]bool{}
-	for _, t := range targets {
+	for i := range targets {
+		t := &targets[i]
 		w, rs := t.w, t.rs
 		keys[w.key()] = true
 		hc := w.health
 		s.svc.mu.Lock()
 		in := 0
-		for _, m := range rs {
+		for j := range rs {
+			m := &rs[j]
 			if !s.outLocked(m.Name) {
 				in++
 			}
 		}
 		st := s.svc.heals[w.key()]
-		for _, m := range rs {
+		for j := range rs {
+			m := &rs[j]
 			live[m.Name] = true
 			h := s.svc.health[m.Name]
 			if h == nil {
@@ -606,7 +615,7 @@ func (s *Server) probe() {
 			}
 			if h.State == Unhealthy && !w.supervised && hc.Heal != HealNone && (st == nil || !st.degraded && !now.Before(st.next)) {
 				h.healing = true
-				heals = append(heals, job{w, m, h})
+				heals = append(heals, job{w, *m, h})
 				// One heal at a time: what is left waits for this one's backoff
 				if st == nil {
 					st = &serviceHeal{}
@@ -631,7 +640,7 @@ func (s *Server) probe() {
 				continue
 			}
 			h.probing = true
-			probes = append(probes, job{w, m, h})
+			probes = append(probes, job{w, *m, h})
 		}
 		s.svc.mu.Unlock()
 	}
@@ -648,10 +657,12 @@ func (s *Server) probe() {
 		}
 	}
 	s.svc.mu.Unlock()
-	for _, j := range probes {
+	for k := range probes {
+		j := &probes[k]
 		go s.runProbe(j.w, j.m, j.h)
 	}
-	for _, j := range heals {
+	for k := range heals {
+		j := &heals[k]
 		go s.heal(j.w, j.m, j.h)
 	}
 }
@@ -688,7 +699,7 @@ func (s *Server) runProbe(w watched, m Machine, h *replicaHealth) {
 				if w.kind == KindMachine {
 					kind = "machine.healthy"
 				}
-				event, detail = kind, fmt.Sprintf("%s passed its check: healing again", w.who(m.Name))
+				event, detail = kind, w.who(m.Name)+" passed its check: healing again"
 			}
 			delete(s.svc.heals, w.key())
 		}
@@ -772,7 +783,7 @@ func (s *Server) heal(w watched, m Machine, h *replicaHealth) {
 		ctx, cancel := context.WithTimeout(context.Background(), healTimeout)
 		r, err := control.JobLimited(ctx, m.Socket, m.Name, control.JobRequest{Cmd: hc.HealCmd, Timeout: healTimeout.Seconds()}, 4<<10)
 		cancel()
-		result := ""
+		var result string
 		switch {
 		case err != nil:
 			result = err.Error()

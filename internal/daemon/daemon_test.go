@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -66,11 +67,11 @@ func fakeBuild() {
 	case strings.Contains(src, "slow"):
 		time.Sleep(time.Minute)
 	}
-	os.MkdirAll(filepath.Join(out, "system", "filesystem"), 0o755)
-	os.WriteFile(filepath.Join(out, "run.json"), fmt.Appendf(nil, `{"network":%q}`, flagOf("network")), 0o644)
-	os.WriteFile(filepath.Join(out, "index.html"), []byte(`<script src="armless/armless.js"></script>`), 0o644)
+	_ = os.MkdirAll(filepath.Join(out, "system", "filesystem"), 0o755)
+	_ = os.WriteFile(filepath.Join(out, "run.json"), fmt.Appendf(nil, `{"network":%q}`, flagOf("network")), 0o644)
+	_ = os.WriteFile(filepath.Join(out, "index.html"), []byte(`<script src="armless/armless.js"></script>`), 0o644)
 	if flagOf("kernel") == "none" {
-		os.WriteFile(filepath.Join(out, "system", "user.bin"), []byte("user"), 0o644)
+		_ = os.WriteFile(filepath.Join(out, "system", "user.bin"), []byte("user"), 0o644)
 	}
 	fmt.Println("==> done")
 	os.Exit(0)
@@ -81,7 +82,7 @@ func fakeBuild() {
 func fakeOneShot() {
 	if f, err := os.OpenFile(os.Getenv("SNOWGLOBE_FAKE_ONESHOT_LOG"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
-		f.Close()
+		_ = f.Close()
 	}
 	fmt.Println("one-shot", flagOf("cmd"))
 	if strings.Contains(flagOf("cmd"), "fail") {
@@ -102,26 +103,26 @@ func flagOf(name string) string {
 func readLine(c net.Conn) map[string]any {
 	line, _ := bufio.NewReader(c).ReadBytes('\n')
 	var v map[string]any
-	json.Unmarshal(line, &v)
+	_ = json.Unmarshal(line, &v)
 	return v
 }
 
 func send(c net.Conn, v any) {
 	data, _ := json.Marshal(v)
-	c.Write(append(data, '\n'))
+	_, _ = c.Write(append(data, '\n'))
 }
 
 // fakeDaemon serves dir until it is killed.
 func fakeDaemon(dir string) {
 	// Not for the servers it starts
-	os.Unsetenv("SNOWGLOBE_FAKE_DAEMON")
+	_ = os.Unsetenv("SNOWGLOBE_FAKE_DAEMON")
 	self, _ := os.Executable()
 	s, err := New(Options{Dir: dir, VM: self})
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	s.Serve(context.Background())
+	_ = s.Serve(context.Background())
 }
 
 func fakeServer() {
@@ -142,7 +143,7 @@ func fakeServer() {
 		req := readLine(c)
 		// What it was last asked, beside its socket, for the test to read
 		if data, err := json.Marshal(req); err == nil {
-			os.WriteFile(sock+"."+fmt.Sprint(req["mode"]), data, 0o600)
+			_ = os.WriteFile(sock+"."+fmt.Sprint(req["mode"]), data, 0o600)
 		}
 		switch req["mode"] {
 		case "spawn":
@@ -161,9 +162,9 @@ func fakeServer() {
 			} else if st := flagOf("state"); st != "" {
 				cmd.Env = append(cmd.Env, "SNOWGLOBE_FAKE_STATE="+st)
 			}
-			lifeline.Pass(cmd)
-			cmd.Start()
-			go cmd.Wait()
+			_ = lifeline.Pass(cmd)
+			_ = cmd.Start()
+			go func() { _ = cmd.Wait() }()
 			for i := 0; i < 200 && !control.Alive(msock); i++ {
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -174,20 +175,20 @@ func fakeServer() {
 			go func() {
 				gone := make(chan struct{})
 				go func() {
-					io.Copy(io.Discard, c)
+					_, _ = io.Copy(io.Discard, c)
 					close(gone)
 				}()
 				select {
 				case <-gone:
-					os.WriteFile(sock+".cancelled", []byte(fmt.Sprint(req["cmd"])), 0o600)
-					c.Close()
+					_ = os.WriteFile(sock+".cancelled", []byte(fmt.Sprint(req["cmd"])), 0o600)
+					_ = c.Close()
 					return
 				case <-sleeping(req):
 				}
 				res := control.JobResult{Status: new(int), Output: []byte("fresh: 1\n")}
 				if req["cmd"] == "unenforceable" {
 					send(c, map[string]any{"error": "the guest can't enforce memory_limit_mb: its kernel has no memory cgroup controller"})
-					c.Close()
+					_ = c.Close()
 					return
 				}
 				if req["cmd"] == "oom" {
@@ -195,11 +196,11 @@ func fakeServer() {
 					res = control.JobResult{Status: &status, OOM: true, Output: []byte("partial")}
 				}
 				send(c, res)
-				c.Close()
+				_ = c.Close()
 			}()
 			continue
 		}
-		c.Close()
+		_ = c.Close()
 	}
 }
 
@@ -214,7 +215,7 @@ func fakeMachine(sock string) {
 	// Started from a saved machine: its count
 	if st := os.Getenv("SNOWGLOBE_FAKE_STATE"); st != "" {
 		data, _ := os.ReadFile(st)
-		fmt.Sscan(string(data), &jobs)
+		_, _ = fmt.Sscan(string(data), &jobs)
 	}
 	for {
 		c, err := l.Accept()
@@ -224,7 +225,7 @@ func fakeMachine(sock string) {
 		r := bufio.NewReader(c)
 		line, _ := r.ReadBytes('\n')
 		var req map[string]any
-		json.Unmarshal(line, &req)
+		_ = json.Unmarshal(line, &req)
 		switch req["mode"] {
 		case "job":
 			sleepFor(req)
@@ -236,9 +237,9 @@ func fakeMachine(sock string) {
 				if _, err := os.Stat(sock + ".fail"); err == nil {
 					status = 1
 				}
-				os.WriteFile(sock+".checks", fmt.Append(nil, time.Now().UnixNano()), 0o600)
+				_ = os.WriteFile(sock+".checks", fmt.Append(nil, time.Now().UnixNano()), 0o600)
 				send(c, control.JobResult{Status: &status, Output: []byte("checked\n")})
-				c.Close()
+				_ = c.Close()
 				continue
 			case "checkpid":
 				// Fails while SOCK.fail-PID is there: a machine started again (a new process) passes
@@ -247,63 +248,63 @@ func fakeMachine(sock string) {
 					status = 1
 				}
 				send(c, control.JobResult{Status: &status, Output: []byte("checked\n")})
-				c.Close()
+				_ = c.Close()
 				continue
 			case "false":
 				send(c, control.JobResult{Status: new(1), Output: []byte("no\n")})
-				c.Close()
+				_ = c.Close()
 				continue
 			case "heal":
 				os.Remove(sock + ".fail")
 				os.Remove(sock + ".status")
 				send(c, control.JobResult{Status: new(int), Output: []byte("healed\n")})
-				c.Close()
+				_ = c.Close()
 				continue
 			}
 			jobs++
 			send(c, control.JobResult{Status: new(int), Output: fmt.Appendf(nil, "%s: %d\n", req["cmd"], jobs)})
-			c.Close()
+			_ = c.Close()
 		case "restart_app":
 			// The jobs it ran before, kept beside the socket for the test to read. With
 			// SNOWGLOBE_FAKE_RESTART=fail, an app that never gets ready again
 			if os.Getenv("SNOWGLOBE_FAKE_RESTART") == "fail" {
 				send(c, map[string]any{"error": "restart_app: the app wasn't ready again within 100s"})
 			} else {
-				os.WriteFile(sock+".restarted", fmt.Append(nil, jobs), 0o600)
+				_ = os.WriteFile(sock+".restarted", fmt.Append(nil, jobs), 0o600)
 				send(c, map[string]any{"restarted": true})
 			}
-			c.Close()
+			_ = c.Close()
 		case "save":
 			path, _ := req["path"].(string)
-			os.WriteFile(sock+".saved", []byte(path), 0o600)
+			_ = os.WriteFile(sock+".saved", []byte(path), 0o600)
 			if err := os.WriteFile(path, fmt.Append(nil, jobs), 0o600); err != nil {
 				send(c, map[string]any{"error": err.Error()})
 			} else {
 				send(c, map[string]any{"bytes": 1, "ms": 1})
 			}
-			c.Close()
+			_ = c.Close()
 		case "links":
 			// Kept beside the socket, for the test to read
 			data, _ := json.Marshal(req["links"])
-			os.WriteFile(sock+".links", data, 0o600)
+			_ = os.WriteFile(sock+".links", data, 0o600)
 			n := 0
 			if l, ok := req["links"].([]any); ok {
 				n = len(l)
 			}
 			send(c, map[string]any{"links": n})
-			c.Close()
+			_ = c.Close()
 		case "linker":
 			// The daemon's link channel, kept for "dial". With SOCK.nolinker, a snowglobe-vm from
 			// before channels: an unknown request
 			if _, err := os.Stat(sock + ".nolinker"); err == nil {
 				fmt.Fprintln(c, "snowglobe: unknown request")
-				c.Close()
+				_ = c.Close()
 				continue
 			}
 			send(c, map[string]any{"linker": true})
 			linkerMu.Lock()
 			if linker != nil {
-				linker.Close()
+				_ = linker.Close()
 			}
 			linker = c.(*net.UnixConn)
 			linkerMu.Unlock()
@@ -317,33 +318,33 @@ func fakeMachine(sock string) {
 			} else {
 				send(c, map[string]any{"echo": echo})
 			}
-			c.Close()
+			_ = c.Close()
 		case "connect":
 			send(c, map[string]any{"connected": req["port"]})
 			if port, _ := req["port"].(float64); port == 8080 {
 				// An HTTP server: every answer the status in SOCK.status (200 without it)
 				go func() {
-					defer c.Close()
+					defer func() { _ = c.Close() }()
 					_, err := http.ReadRequest(r)
 					if err != nil {
 						return
 					}
 					status := 200
 					if data, err := os.ReadFile(sock + ".status"); err == nil {
-						fmt.Sscan(string(data), &status)
+						_, _ = fmt.Sscan(string(data), &status)
 					}
-					os.WriteFile(sock+".checks", fmt.Append(nil, time.Now().UnixNano()), 0o600)
+					_ = os.WriteFile(sock+".checks", fmt.Append(nil, time.Now().UnixNano()), 0o600)
 					fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok", status, http.StatusText(status))
 				}()
 				continue
 			}
-			go func() { io.Copy(c, r); c.Close() }()
+			go func() { _, _ = io.Copy(c, r); _ = c.Close() }()
 		case "attach":
 			// The screen, then what is typed in, echoed
 			fmt.Fprintf(c, "screen %vx%v\r\n", req["rows"], req["cols"])
-			go func() { io.Copy(c, r); c.Close() }()
+			go func() { _, _ = io.Copy(c, r); _ = c.Close() }()
 		default:
-			c.Close()
+			_ = c.Close()
 		}
 	}
 }
@@ -361,14 +362,14 @@ func dialOverLinker(url, what string) (string, error) {
 	linkerMu.Lock()
 	defer linkerMu.Unlock()
 	if linker == nil {
-		return "", fmt.Errorf("no link channel")
+		return "", errors.New("no link channel")
 	}
 	linkerID++
 	data, _ := json.Marshal(map[string]any{"open": linkerID, "url": url})
 	if _, err := linker.Write(append(data, '\n')); err != nil {
 		return "", err
 	}
-	linker.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_ = linker.SetReadDeadline(time.Now().Add(10 * time.Second))
 	buf, oob := make([]byte, 512), make([]byte, 64)
 	n, oobn, _, _, err := linker.ReadMsgUnix(buf, oob)
 	if err != nil {
@@ -379,30 +380,30 @@ func dialOverLinker(url, what string) (string, error) {
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(buf[:n], &answer); err != nil || answer.ID != linkerID {
-		return "", fmt.Errorf("answer %q: %v", buf[:n], err)
+		return "", fmt.Errorf("answer %q: %w", buf[:n], err)
 	}
 	if answer.Error != "" {
 		return "", fmt.Errorf("%s", answer.Error)
 	}
 	msgs, err := syscall.ParseSocketControlMessage(oob[:oobn])
 	if err != nil || len(msgs) != 1 {
-		return "", fmt.Errorf("no descriptor with the answer: %v", err)
+		return "", fmt.Errorf("no descriptor with the answer: %w", err)
 	}
 	fds, err := syscall.ParseUnixRights(&msgs[0])
 	if err != nil || len(fds) != 1 {
-		return "", fmt.Errorf("no descriptor with the answer: %v", err)
+		return "", fmt.Errorf("no descriptor with the answer: %w", err)
 	}
 	f := os.NewFile(uintptr(fds[0]), "link")
 	conn, err := net.FileConn(f)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return "", err
 	}
 	// Got it: the daemon may let go of its copy
 	got, _ := json.Marshal(map[string]any{"got": linkerID})
-	linker.Write(append(got, '\n'))
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = linker.Write(append(got, '\n'))
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	if _, err := conn.Write([]byte(what)); err != nil {
 		return "", err
 	}
@@ -495,8 +496,12 @@ func shortTemp(t *testing.T) string {
 func fakeSite(t *testing.T) string {
 	t.Helper()
 	site := filepath.Join(t.TempDir(), "py")
-	os.MkdirAll(filepath.Join(site, "system", "filesystem"), 0o755)
-	os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"network":"fetch"}`), 0o644)
+	if err := os.MkdirAll(filepath.Join(site, "system", "filesystem"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"network":"fetch"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return site
 }
 
@@ -558,10 +563,10 @@ func TestTemplatesAndMachinesLiveAndDie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.Write([]byte("ping"))
-	conn.(*net.TCPConn).CloseWrite()
+	_, _ = conn.Write([]byte("ping"))
+	_ = conn.(*net.TCPConn).CloseWrite()
 	got, _ := io.ReadAll(conn)
-	conn.Close()
+	_ = conn.Close()
 	if string(got) != "ping" {
 		t.Errorf("forwarded: %q", got)
 	}
@@ -621,14 +626,14 @@ func started(t *testing.T, c *Client) []int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tpl := range ts {
-		if tpl.Pid > 0 {
-			pids = append(pids, tpl.Pid)
+	for i := range ts {
+		if ts[i].Pid > 0 {
+			pids = append(pids, ts[i].Pid)
 		}
 	}
 	ms, _ := c.Machines(nil)
-	for _, m := range ms {
-		pids = append(pids, m.Pid)
+	for i := range ms {
+		pids = append(pids, ms[i].Pid)
 	}
 	return pids
 }
@@ -669,7 +674,7 @@ func TestADaemonThatStopsStopsWhatItStarted(t *testing.T) {
 	for _, p := range pids {
 		if !gone(p, 2*time.Second) {
 			t.Errorf("pid %d outlived its daemon", p)
-			syscall.Kill(p, syscall.SIGKILL)
+			_ = syscall.Kill(p, syscall.SIGKILL)
 		}
 	}
 	if _, err := os.Stat(sockDir); !os.IsNotExist(err) {
@@ -722,18 +727,18 @@ func TestWhatADaemonStartedEndsWhenItIsKilled(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Process.Kill()
+	defer func() { _ = cmd.Process.Kill() }()
 	sock := filepath.Join(dir, "daemon.sock")
 	waitFor(t, func() bool { return control.Alive(sock) })
 	c, _ := NewClient("unix://"+sock, "")
 	pids := withEverything(t, c, fakeSite(t))
 
-	cmd.Process.Signal(syscall.SIGKILL)
-	cmd.Wait()
+	_ = cmd.Process.Signal(syscall.SIGKILL)
+	_ = cmd.Wait()
 	for _, p := range pids {
 		if !gone(p, 3*time.Second) {
 			t.Errorf("pid %d outlived its daemon", p)
-			syscall.Kill(p, syscall.SIGKILL)
+			_ = syscall.Kill(p, syscall.SIGKILL)
 		}
 	}
 	// Started again, it doesn't take back what is gone, and starts the template again
@@ -780,10 +785,10 @@ func TestStoppedMachinesAndServersAreReaped(t *testing.T) {
 	a, _ := d.c.Up(Up{Template: "t", Name: "a"})
 	b, _ := d.c.Up(Up{Template: "t", Name: "b"})
 
-	syscall.Kill(a.Pid, syscall.SIGKILL)
+	_ = syscall.Kill(a.Pid, syscall.SIGKILL)
 	waitFor(t, func() bool { ms, _ := d.c.Machines(nil); return len(ms) == 1 && ms[0].Name == "b" })
 	// Its server gone: the template and its machines with it
-	syscall.Kill(tpl.Pid, syscall.SIGKILL)
+	_ = syscall.Kill(tpl.Pid, syscall.SIGKILL)
 	waitFor(t, func() bool { ts, _ := d.c.Templates(); return len(ts) == 0 })
 	if ms, _ := d.c.Machines(nil); len(ms) != 0 {
 		t.Errorf("machines of a dead template: %+v", ms)
@@ -801,10 +806,10 @@ func TestSnapshotsCarryAMachineOnward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.RemoveTemplate("t")
-	c.Up(Up{Template: "t", Name: "a"})
-	c.Job("a", control.JobRequest{Cmd: "x"})
-	c.Job("a", control.JobRequest{Cmd: "x"})
+	defer func() { _ = c.RemoveTemplate("t") }()
+	_, _ = c.Up(Up{Template: "t", Name: "a"})
+	_, _ = c.Job("a", control.JobRequest{Cmd: "x"})
+	_, _ = c.Job("a", control.JobRequest{Cmd: "x"})
 
 	s1, err := c.Snapshot("a", "s1")
 	if err != nil {
@@ -821,7 +826,7 @@ func TestSnapshotsCarryAMachineOnward(t *testing.T) {
 	}
 
 	// The machine goes; one started from its snapshot carries on where it was
-	c.RemoveMachine("a")
+	_ = c.RemoveMachine("a")
 	if _, err := c.Up(Up{Template: "t", Name: "b", Snapshot: "s1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -832,7 +837,7 @@ func TestSnapshotsCarryAMachineOnward(t *testing.T) {
 		t.Errorf("b's snapshot: %+v", m)
 	}
 	// Not from it: the template's state
-	c.Up(Up{Template: "t", Name: "fresh"})
+	_, _ = c.Up(Up{Template: "t", Name: "fresh"})
 	if out := output(t)(c.Job("fresh", control.JobRequest{Cmd: "x"})); out != "x: 1\n" {
 		t.Errorf("not from it: %q", out)
 	}
@@ -846,18 +851,18 @@ func TestSnapshotsCarryAMachineOnward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.RemoveTemplate("t2")
+	defer func() { _ = c.RemoveTemplate("t2") }()
 	if t2.Snapshot != "s1" || t2.Site != site {
 		t.Errorf("template of a snapshot: %+v", t2)
 	}
-	c.Up(Up{Template: "t2", Name: "d"})
+	_, _ = c.Up(Up{Template: "t2", Name: "d"})
 	if out := output(t)(c.Job("d", control.JobRequest{Cmd: "x"})); out != "x: 3\n" {
 		t.Errorf("a machine of t2: %q", out)
 	}
 
 	// A snapshot only goes onto a template of its site
 	other, _ := c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "other"})
-	defer c.RemoveTemplate("other")
+	defer func() { _ = c.RemoveTemplate("other") }()
 	if _, err := c.Up(Up{Template: other.Name, Snapshot: "s1"}); statusOf(err) != 400 {
 		t.Errorf("onto another site's template: %v", err)
 	}
@@ -916,13 +921,13 @@ func TestATemplateThatFailsToRestoreSaysWhy(t *testing.T) {
 func TestTheTCPAPINeedsTheToken(t *testing.T) {
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
-	l.Close()
+	_ = l.Close()
 	d := startDaemon(t, shortTemp(t), Options{Listen: addr, Token: "0123456789abcdef"})
 	defer d.stop(t)
 	waitFor(t, func() bool {
 		c, err := net.Dial("tcp", addr)
 		if err == nil {
-			c.Close()
+			_ = c.Close()
 		}
 		return err == nil
 	})
@@ -999,8 +1004,8 @@ func TestFindUsesSNOWGLOBE_DAEMON(t *testing.T) {
 	// And the health check over HTTP
 	srv := &http.Server{Handler: (&Server{o: Options{Logf: t.Logf}, forwards: map[string][]net.Listener{}, svc: newServices(), st: emptyState()}).Handler()}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	go srv.Serve(l)
-	defer srv.Close()
+	go func() { _ = srv.Serve(l) }()
+	defer func() { _ = srv.Close() }()
 	t.Setenv("SNOWGLOBE_DAEMON", "http://"+l.Addr().String())
 	c, ok := Find()
 	if !ok {
@@ -1016,11 +1021,13 @@ func TestPortsNeedASiteWithANetwork(t *testing.T) {
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
 	offline := fakeSite(t)
-	os.WriteFile(filepath.Join(offline, "run.json"), []byte(`{"network":"none"}`), 0o644)
+	if err := os.WriteFile(filepath.Join(offline, "run.json"), []byte(`{"network":"none"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.c.AddTemplate(AddTemplate{Site: offline, Name: "off"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("off")
+	defer func() { _ = d.c.RemoveTemplate("off") }()
 	for what, err := range map[string]error{
 		"up": func() error { _, err := d.c.Up(Up{Template: "off", Ports: []string{"8000"}}); return err }(),
 		"service add": func() error {
@@ -1039,7 +1046,7 @@ func TestPortsNeedASiteWithANetwork(t *testing.T) {
 	if _, err := d.c.AddService(Service{Name: "jobs", Template: "off"}); err != nil {
 		t.Errorf("a service without ports: %v", err)
 	}
-	d.c.RemoveService("jobs")
+	_ = d.c.RemoveService("jobs")
 }
 
 // Two ups of one name at once: one machine, the other refused
@@ -1076,7 +1083,9 @@ func TestAJobsOutputIsCut(t *testing.T) {
 	t.Cleanup(func() { maxJobOutput = old })
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.c.Up(Up{Template: "t", Name: "m"}); err != nil {
 		t.Fatal(err)
 	}

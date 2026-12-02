@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -35,13 +36,17 @@ func (s *Server) Ports() []PortMapping {
 		}
 	}
 	s.mu.Unlock()
-	for _, svc := range s.Services() {
+	services := s.Services()
+	for i := range services {
+		svc := &services[i]
 		s.svc.mu.Lock()
 		_, open := s.svc.listeners[svc.Name]
 		s.svc.mu.Unlock()
 		for _, p := range svc.Ports {
-			out = append(out, PortMapping{IP: p.IP, Host: p.Host, Guest: p.Guest, Kind: "service", Name: svc.Name, Template: svc.Template,
-				Open: open, Replicas: len(svc.Replicas)})
+			out = append(out, PortMapping{
+				IP: p.IP, Host: p.Host, Guest: p.Guest, Kind: "service", Name: svc.Name, Template: svc.Template,
+				Open: open, Replicas: len(svc.Replicas),
+			})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -83,12 +88,12 @@ func (s *Server) CheckPort(ip string, port int) (*PortCheck, error) {
 			return c, nil
 		}
 	}
-	l, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
 		c.By, c.Detail = "another program", err.Error()
-		return c, nil
+		return c, nil //nolint:nilerr // a port that can't be listened on is the answer (taken by another program), not an error
 	}
-	l.Close()
+	_ = l.Close()
 	c.Free = true
 	return c, nil
 }
@@ -96,8 +101,8 @@ func (s *Server) CheckPort(ip string, port int) (*PortCheck, error) {
 // overlaps says whether two listening addresses can't both take a port: the same address, or
 // either being every address.
 func overlaps(a, b string) bool {
-	any := func(ip string) bool { return ip == "0.0.0.0" || ip == "::" || ip == "" }
-	return a == b || any(a) || any(b)
+	everyAddr := func(ip string) bool { return ip == "0.0.0.0" || ip == "::" || ip == "" }
+	return a == b || everyAddr(a) || everyAddr(b)
 }
 
 func (s *Server) portRoutes(mux Router) {
@@ -110,7 +115,7 @@ func (s *Server) portRoutes(mux Router) {
 			reply(w, nil, errStatus(400, "port: a number"))
 			return
 		}
-		v, err := s.CheckPort(r.URL.Query().Get("ip"), port)
+		v, err := s.CheckPort(r.URL.Query().Get("ip"), port) //nolint:contextcheck // a check that binds and lets go of a port at once: nothing for the request to cancel
 		reply(w, v, err)
 	})
 }

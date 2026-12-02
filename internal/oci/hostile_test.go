@@ -14,8 +14,12 @@ import (
 func TestAnArchiveCantNameFilesOutsideItself(t *testing.T) {
 	root := t.TempDir()
 	secret := tarOf(t, File{Name: "home/me/.ssh/id_ed25519", Mode: 0o600, Data: []byte("private key")})
-	os.WriteFile(filepath.Join(root, "secret.tar"), secret, 0o600)
-	os.WriteFile(filepath.Join(root, "secret.json"), []byte(config), 0o600)
+	if err := os.WriteFile(filepath.Join(root, "secret.tar"), secret, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secret.json"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, "archive")
 
 	saved := tarOf(t,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -21,7 +22,7 @@ func runPorts(args []string) error {
 			return err
 		}
 		if len(positional) != 1 {
-			return fmt.Errorf("ports check takes a port")
+			return errors.New("ports check takes a port")
 		}
 		port, err := strconv.Atoi(positional[0])
 		if err != nil {

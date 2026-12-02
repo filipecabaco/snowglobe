@@ -203,7 +203,9 @@ func (s *Server) Stats() Stats {
 	if !s.o.Features.Templates {
 		return st
 	}
-	for _, t := range s.Templates() {
+	templates := s.Templates()
+	for i := range templates {
+		t := &templates[i]
 		st.Templates++
 		if !t.Asleep {
 			st.TemplatesAwake++
@@ -212,7 +214,9 @@ func (s *Server) Stats() Stats {
 			st.MemoryUsed += m
 		}
 	}
-	for _, m := range s.Machines(nil) {
+	machineList := s.Machines(nil)
+	for i := range machineList {
+		m := &machineList[i]
 		st.Machines++
 		c := s.memOf(m.Pid)
 		st.Memory[m.Name] = c

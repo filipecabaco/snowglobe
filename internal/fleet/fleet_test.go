@@ -3,9 +3,11 @@ package fleet
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,53 +40,41 @@ type fake struct {
 }
 
 func newFake() *fake {
-	return &fake{templates: map[string]daemon.Template{}, snapshots: map[string]daemon.Snapshot{},
+	return &fake{
+		templates: map[string]daemon.Template{}, snapshots: map[string]daemon.Snapshot{},
 		services: map[string]daemon.ServiceStatus{}, machines: map[string]daemon.Machine{}, links: map[string]daemon.Link{}, sups: map[string]daemon.SupervisorStatus{},
-		status: map[string]int{}, readyAfter: map[string]int{}, limits: map[string]float64{}, timesOut: map[string]bool{}}
+		status: map[string]int{}, readyAfter: map[string]int{}, limits: map[string]float64{}, timesOut: map[string]bool{},
+	}
 }
 
 func notFound(what string) error { return daemon.ErrNotFound(what) }
 
 func (f *fake) Templates() ([]daemon.Template, error) {
-	var out []daemon.Template
-	for _, t := range f.templates {
-		out = append(out, t)
-	}
-	return out, nil
+	return slices.Collect(maps.Values(f.templates)), nil
 }
+
 func (f *fake) Snapshots() ([]daemon.Snapshot, error) {
-	var out []daemon.Snapshot
-	for _, s := range f.snapshots {
-		out = append(out, s)
-	}
-	return out, nil
+	return slices.Collect(maps.Values(f.snapshots)), nil
 }
+
 func (f *fake) Services() ([]daemon.ServiceStatus, error) {
-	var out []daemon.ServiceStatus
-	for _, s := range f.services {
-		out = append(out, s)
-	}
-	return out, nil
+	return slices.Collect(maps.Values(f.services)), nil
 }
+
 func (f *fake) Machines(map[string]string) ([]daemon.Machine, error) {
-	var out []daemon.Machine
-	for _, m := range f.machines {
-		out = append(out, m)
-	}
-	return out, nil
+	return slices.Collect(maps.Values(f.machines)), nil
 }
+
 func (f *fake) Links() ([]daemon.Link, error) {
-	var out []daemon.Link
-	for _, l := range f.links {
-		out = append(out, l)
-	}
-	return out, nil
+	return slices.Collect(maps.Values(f.links)), nil
 }
+
 func (f *fake) AddLink(l daemon.Link) (*daemon.Link, error) {
 	f.calls = append(f.calls, "add link "+l.Name+" "+l.FromKind+":"+l.From+" "+l.ToKind+":"+l.To)
 	f.links[l.Name] = l
 	return &l, nil
 }
+
 func (f *fake) RemoveLink(n string) error {
 	f.calls = append(f.calls, "rm link "+n)
 	if _, ok := f.links[n]; !ok {
@@ -93,6 +83,7 @@ func (f *fake) RemoveLink(n string) error {
 	delete(f.links, n)
 	return nil
 }
+
 func (f *fake) AddTemplate(r daemon.AddTemplate) (*daemon.Template, error) {
 	f.calls = append(f.calls, "add template "+r.Name+" "+r.Site+" "+r.Snapshot)
 	if f.onAddTemplate != nil {
@@ -106,6 +97,7 @@ func (f *fake) AddTemplate(r daemon.AddTemplate) (*daemon.Template, error) {
 	f.templates[r.Name] = t
 	return &t, nil
 }
+
 func (f *fake) RemoveTemplate(n string) error {
 	f.calls = append(f.calls, "rm template "+n)
 	if _, ok := f.templates[n]; !ok {
@@ -114,17 +106,20 @@ func (f *fake) RemoveTemplate(n string) error {
 	delete(f.templates, n)
 	return nil
 }
+
 func (f *fake) SnapshotWith(m, n string, l map[string]string) (*daemon.Snapshot, error) {
 	f.calls = append(f.calls, "snapshot "+m+" as "+n)
 	s := daemon.Snapshot{Name: n, Machine: m, Labels: l}
 	f.snapshots[n] = s
 	return &s, nil
 }
+
 func (f *fake) RemoveSnapshot(n string) error {
 	f.calls = append(f.calls, "rm snapshot "+n)
 	delete(f.snapshots, n)
 	return nil
 }
+
 func (f *fake) AddService(s daemon.Service) (*daemon.ServiceStatus, error) {
 	f.calls = append(f.calls, "add service "+s.Name)
 	h, err := daemon.NormalHealth(daemon.KindService, s.Health)
@@ -136,11 +131,13 @@ func (f *fake) AddService(s daemon.Service) (*daemon.ServiceStatus, error) {
 	f.services[s.Name] = st
 	return &st, nil
 }
+
 func (f *fake) RemoveService(n string) error {
 	f.calls = append(f.calls, "rm service "+n)
 	delete(f.services, n)
 	return nil
 }
+
 func (f *fake) Up(u daemon.Up) (*daemon.Machine, error) {
 	f.calls = append(f.calls, "up "+u.Name+" of "+u.Template)
 	if _, taken := f.machines[u.Name]; taken {
@@ -154,13 +151,11 @@ func (f *fake) Up(u daemon.Up) (*daemon.Machine, error) {
 	f.machines[u.Name] = m
 	return &m, nil
 }
+
 func (f *fake) Supervisors() ([]daemon.SupervisorStatus, error) {
-	var out []daemon.SupervisorStatus
-	for _, s := range f.sups {
-		out = append(out, s)
-	}
-	return out, nil
+	return slices.Collect(maps.Values(f.sups)), nil
 }
+
 func (f *fake) AddSupervisor(s daemon.Supervisor) (*daemon.SupervisorStatus, error) {
 	var kids []string
 	for _, c := range s.Children {
@@ -175,11 +170,13 @@ func (f *fake) AddSupervisor(s daemon.Supervisor) (*daemon.SupervisorStatus, err
 	f.sups[s.Name] = st
 	return &st, nil
 }
+
 func (f *fake) RemoveSupervisor(n string) error {
 	f.calls = append(f.calls, "rm supervisor "+n)
 	delete(f.sups, n)
 	return nil
 }
+
 func (f *fake) SetHealth(kind, name string, h *daemon.Health, labels map[string]string) error {
 	what := "none"
 	if h != nil {
@@ -191,9 +188,7 @@ func (f *fake) SetHealth(kind, name string, h *daemon.Health, labels map[string]
 		return err
 	}
 	set := func(l map[string]string) {
-		for k, v := range labels {
-			l[k] = v
-		}
+		maps.Copy(l, labels)
 	}
 	switch kind {
 	case daemon.KindService:
@@ -214,11 +209,13 @@ func (f *fake) SetHealth(kind, name string, h *daemon.Health, labels map[string]
 	}
 	return nil
 }
+
 func (f *fake) RemoveMachine(n string) error {
 	f.calls = append(f.calls, "rm machine "+n)
 	delete(f.machines, n)
 	return nil
 }
+
 func (f *fake) Job(n string, r control.JobRequest) (*control.JobResult, error) {
 	f.calls = append(f.calls, "job "+n+": "+r.Cmd)
 	f.limits[r.Cmd] = r.Timeout
@@ -271,8 +268,12 @@ labels = { role = "worker" }
 func write(t *testing.T, text string) string {
 	t.Helper()
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "py"), 0o755)
-	os.WriteFile(filepath.Join(dir, "py", "Dockerfile"), []byte("FROM alpine"), 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "py"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "py", "Dockerfile"), []byte("FROM alpine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "snowglobe.toml")
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
@@ -318,8 +319,7 @@ type builds struct{ done []string }
 
 func (b *builds) build(dir, out, network string) error {
 	b.done = append(b.done, filepath.Base(dir)+" "+network)
-	os.MkdirAll(out, 0o755)
-	return nil
+	return os.MkdirAll(out, 0o755)
 }
 
 func TestAFileIsLoadedAndChecked(t *testing.T) {
@@ -413,23 +413,31 @@ func TestAChangeReplacesWhatChangedAndWhatIsMadeFromIt(t *testing.T) {
 	f, _ := Load(path)
 	p, _ := f.Plan(api)
 	var b builds
-	p.Apply(api, b.build, quiet)
+	if err := p.Apply(api, b.build, quiet); err != nil {
+		t.Fatal(err)
+	}
 
 	// A service changed: only it
-	os.WriteFile(path, []byte(strings.Replace(example, "max = 3", "max = 5", 1)), 0o644)
+	if err := os.WriteFile(path, []byte(strings.Replace(example, "max = 3", "max = 5", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f, _ = Load(path)
 	p, _ = f.Plan(api)
 	if got := steps(p); len(got) != 1 || got[0] != "~ service web (changed)" {
 		t.Errorf("max changed: %v", got)
 	}
 	api.calls = nil
-	p.Apply(api, b.build, quiet)
+	if err := p.Apply(api, b.build, quiet); err != nil {
+		t.Fatal(err)
+	}
 	if strings.Join(api.calls, "|") != "rm service web|add service web" {
 		t.Errorf("calls: %v", api.calls)
 	}
 
 	// The base template changed: everything made from it, in order, gone first in reverse
-	os.WriteFile(path, []byte(strings.Replace(strings.Replace(example, "max = 3", "max = 5", 1), `idle = "30m"`, `idle = "10m"`, 1)), 0o644)
+	if err := os.WriteFile(path, []byte(strings.Replace(strings.Replace(example, "max = 3", "max = 5", 1), `idle = "30m"`, `idle = "10m"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f, _ = Load(path)
 	p, _ = f.Plan(api)
 	if got := steps(p); len(got) != 5 {
@@ -446,26 +454,30 @@ func TestAChangeReplacesWhatChangedAndWhatIsMadeFromIt(t *testing.T) {
 		}
 	}
 	last := func(prefix string) int {
-		for i := len(removes) - 1; i >= 0; i-- {
-			if strings.HasPrefix(removes[i], prefix) {
+		for i, remove := range slices.Backward(removes) {
+			if strings.HasPrefix(remove, prefix) {
 				return i
 			}
 		}
 		return -1
 	}
-	if !(last("rm service") < last("rm template py-ready") && last("rm template py-ready") < last("rm snapshot") && last("rm snapshot") < last("rm template py")) {
+	if last("rm service") >= last("rm template py-ready") || last("rm template py-ready") >= last("rm snapshot") || last("rm snapshot") >= last("rm template py") {
 		t.Errorf("removed out of order: %v", removes)
 	}
 
 	// An entry gone from the file: removed; a count changed: replaced
-	os.WriteFile(path, []byte(strings.Replace(strings.Split(example, "[services.web]")[0]+"[machines.worker]\ntemplate = \"py\"\ncount = 3\n", `idle = "30m"`, `idle = "10m"`, 1)), 0o644)
+	if err := os.WriteFile(path, []byte(strings.Replace(strings.Split(example, "[services.web]")[0]+"[machines.worker]\ntemplate = \"py\"\ncount = 3\n", `idle = "30m"`, `idle = "10m"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f, _ = Load(path)
 	p, _ = f.Plan(api)
 	got := strings.Join(steps(p), "|")
 	if !strings.Contains(got, "- service web (not in the file)") || !strings.Contains(got, "~ machine worker (changed)") {
 		t.Errorf("entry gone and count changed: %v", got)
 	}
-	p.Apply(api, b.build, quiet)
+	if err := p.Apply(api, b.build, quiet); err != nil {
+		t.Fatal(err)
+	}
 	if len(api.machines) != 3 {
 		t.Errorf("machines: %v", api.machines)
 	}
@@ -475,7 +487,7 @@ func TestNamesInUseElsewhereAreRefused(t *testing.T) {
 	f := load(t, example)
 	api := newFake()
 	api.templates["py"] = daemon.Template{Name: "py"}
-	api.services["web"] = daemon.ServiceStatus{Service: daemon.Service{Name: "web", Labels: map[string]string{FleetLabel: "other"}}}
+	api.services["web"] = daemon.ServiceStatus{Name: "web", Labels: map[string]string{FleetLabel: "other"}}
 	_, err := f.Plan(api)
 	if err == nil || !strings.Contains(err.Error(), "template py exists outside any fleet") || !strings.Contains(err.Error(), "service web exists of fleet other") {
 		t.Errorf("conflicts: %v", err)
@@ -541,7 +553,9 @@ func TestDownRemovesTheFleetAndNothingElse(t *testing.T) {
 	api := newFake()
 	p, _ := f.Plan(api)
 	var b builds
-	p.Apply(api, b.build, quiet)
+	if err := p.Apply(api, b.build, quiet); err != nil {
+		t.Fatal(err)
+	}
 	api.templates["other"] = daemon.Template{Name: "other"}
 	api.calls = nil
 	n, err := Down(api, "demo", quiet)
@@ -806,7 +820,9 @@ func TestAServiceOfAnEarlierVersionIsLabelledAnewNotReplaced(t *testing.T) {
 	if got := strings.Join(steps(p), "\n"); got != "* service web (labelled anew)" {
 		t.Fatalf("steps: %s", got)
 	}
-	p.Apply(api, (&builds{}).build, quiet)
+	if err := p.Apply(api, (&builds{}).build, quiet); err != nil {
+		t.Fatal(err)
+	}
 	if p, _ := f.Plan(api); !p.Empty() {
 		t.Errorf("after: %v", steps(p))
 	}
@@ -836,7 +852,9 @@ func TestTemplatesAndMachinesHaveHealthChecksToo(t *testing.T) {
 		t.Errorf("steps: %s", got)
 	}
 	api.calls = nil
-	p.Apply(api, (&builds{}).build, quiet)
+	if err := p.Apply(api, (&builds{}).build, quiet); err != nil {
+		t.Fatal(err)
+	}
 	if got := strings.Join(api.calls, "; "); got != "health machine worker-1 pgrep worker2; health machine worker-2 pgrep worker2" {
 		t.Errorf("calls: %s", got)
 	}
@@ -898,7 +916,9 @@ func TestSupervisorsComeAfterTheirChildrenWithTheirNames(t *testing.T) {
 	}
 	p, _ = (&File{Name: f.Name, Dir: f.Dir}).PlanInstance(api, "two")
 	api.calls = nil
-	p.Apply(api, (&builds{}).build, quiet)
+	if err := p.Apply(api, (&builds{}).build, quiet); err != nil {
+		t.Fatal(err)
+	}
 	if len(api.calls) < 2 || !strings.HasPrefix(api.calls[0], "rm supervisor") || !strings.HasPrefix(api.calls[1], "rm supervisor") {
 		t.Errorf("down: %v", api.calls)
 	}
@@ -969,7 +989,9 @@ start = ["python3 -m http.server 8000 &", { cmd = "until wget -q -O- localhost:8
 		text := "name = \"s\"\n[templates.py]\nsite = \"/sites/py\"\n" + bad + "\n"
 		dir := t.TempDir()
 		path := filepath.Join(dir, "snowglobe.toml")
-		os.WriteFile(path, []byte(text), 0o644)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "start[0]") {
 			t.Errorf("%s: %v", what, err)
 		}

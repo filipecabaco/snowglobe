@@ -109,14 +109,18 @@ func TestAnHTTPCheckGoesByTheStatusNotTheConnection(t *testing.T) {
 		t.Errorf("last: %q", rs[0].Health.Last)
 	}
 	// The server answers, with a 500: unhealthy
-	os.WriteFile(sock+".status", []byte("500"), 0o600)
+	if err := os.WriteFile(sock+".status", []byte("500"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return onlyReplica(t, c, "api", Unhealthy) })
 	h, rs := healthOf(t, c, "api")
 	if h != Unhealthy || rs[0].Health.Failures < 2 || !strings.Contains(rs[0].Health.Last, ": 500") {
 		t.Errorf("after a 500: %s %+v", h, rs[0].Health)
 	}
 	// A redirect is fine by the default status
-	os.WriteFile(sock+".status", []byte("302"), 0o600)
+	if err := os.WriteFile(sock+".status", []byte("302"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return onlyReplica(t, c, "api", Healthy) })
 	if _, again := healthOf(t, c, "api"); again[0].Machine != rs[0].Machine {
 		t.Errorf("heal none replaced it: %s, was %s", again[0].Machine, rs[0].Machine)
@@ -127,8 +131,10 @@ func TestHealthChecksLeaveScaleToZeroAlone(t *testing.T) {
 	d, _ := serviceDaemon(t)
 	fastProbes(t)
 	c := d.c
-	svc, err := c.AddService(Service{Name: "web", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}}, Idle: Duration(time.Second),
-		Health: quick(Health{Cmd: "check"})})
+	svc, err := c.AddService(Service{
+		Name: "web", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}}, Idle: Duration(time.Second),
+		Health: quick(Health{Cmd: "check"}),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +176,9 @@ func TestAnUnhealthyReplicaIsReplaced(t *testing.T) {
 	waitFor(t, func() bool { return onlyReplica(t, c, "api", Healthy) })
 	_, rs := healthOf(t, c, "api")
 	old := rs[0].Machine
-	os.WriteFile(socketOf(t, c, old)+".fail", nil, 0o600)
+	if err := os.WriteFile(socketOf(t, c, old)+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// Another, kept at the minimum, and the old one gone
 	waitFor(t, func() bool {
 		_, rs := healthOf(t, c, "api")
@@ -207,7 +215,9 @@ func TestAnUnhealthyReplicaIsNotSaved(t *testing.T) {
 		t.Fatalf("after zero: %q", out)
 	}
 	bad := running(t, c, "db")[0].Machine
-	os.WriteFile(socketOf(t, c, bad)+".fail", nil, 0o600)
+	if err := os.WriteFile(socketOf(t, c, bad)+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { _, err := c.Machine(bad); return NotFound(err) })
 	if s, _ := c.Service("db"); s.Saved != good {
 		t.Errorf("saved the unhealthy replica: %s, was %s", s.Saved, good)
@@ -233,7 +243,9 @@ func TestAHookHealsAReplicaInPlace(t *testing.T) {
 	_, rs := healthOf(t, c, "api")
 	m := rs[0].Machine
 	sock := socketOf(t, c, m)
-	os.WriteFile(sock+".fail", nil, 0o600)
+	if err := os.WriteFile(sock+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { _, err := os.Stat(sock + ".fail"); return os.IsNotExist(err) })
 	// Its heal command took the fault away: the same replica, healthy again
 	waitFor(t, func() bool { return onlyReplica(t, c, "api", Healthy) })
@@ -246,8 +258,10 @@ func TestADrainedReplicaGetsNothingAndStopsWhenIdle(t *testing.T) {
 	d, _ := serviceDaemon(t)
 	fastProbes(t)
 	c := d.c
-	svc, err := c.AddService(Service{Name: "web", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}}, Idle: Duration(time.Second),
-		Health: quick(Health{Cmd: "check", Heal: HealDrain})})
+	svc, err := c.AddService(Service{
+		Name: "web", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}}, Idle: Duration(time.Second),
+		Health: quick(Health{Cmd: "check", Heal: HealDrain}),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +269,9 @@ func TestADrainedReplicaGetsNothingAndStopsWhenIdle(t *testing.T) {
 	echo(t, port, "ping")
 	waitFor(t, func() bool { return onlyReplica(t, c, "web", Healthy) })
 	drained := running(t, c, "web")[0].Machine
-	os.WriteFile(socketOf(t, c, drained)+".fail", nil, 0o600)
+	if err := os.WriteFile(socketOf(t, c, drained)+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return onlyReplica(t, c, "web", Draining) })
 	// Out of service, and not counted towards max 1: the next connection starts another
 	if got := echo(t, port, "pong"); got != "pong" {
@@ -314,7 +330,9 @@ func TestAnUnhealthyReplicaGetsConnectionsOnlyWhenNoneElseCan(t *testing.T) {
 	waitFor(t, func() bool { return count(t, c, "web", Healthy) == 2 })
 	rs := running(t, c, "web")
 	sick, well := rs[0].Machine, rs[1].Machine
-	os.WriteFile(socketOf(t, c, sick)+".fail", nil, 0o600)
+	if err := os.WriteFile(socketOf(t, c, sick)+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return count(t, c, "web", Unhealthy) == 1 })
 	// The one that works takes them all, busier as it gets
 	for i := range 3 {
@@ -322,13 +340,15 @@ func TestAnUnhealthyReplicaGetsConnectionsOnlyWhenNoneElseCan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer d.s.touch(m.Name, -1)
+		defer d.s.touch(m.Name, -1) //nolint:gocritic // each pick stays busy until the test ends, so the next goes elsewhere
 		if m.Name != well {
 			t.Fatalf("connection %d went to %s, not %s", i, m.Name, well)
 		}
 	}
 	// Both unhealthy, with room under max: a new one rather than either
-	os.WriteFile(socketOf(t, c, well)+".fail", nil, 0o600)
+	if err := os.WriteFile(socketOf(t, c, well)+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return count(t, c, "web", Unhealthy) == 2 })
 	m, err := d.s.pickReplica("web")
 	if err != nil {
@@ -339,7 +359,9 @@ func TestAnUnhealthyReplicaGetsConnectionsOnlyWhenNoneElseCan(t *testing.T) {
 		t.Fatalf("connection went to unhealthy %s", m.Name)
 	}
 	// At max: an unhealthy one still beats none
-	os.WriteFile(socketOf(t, c, m.Name)+".fail", nil, 0o600)
+	if err := os.WriteFile(socketOf(t, c, m.Name)+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return count(t, c, "web", Unhealthy) == 3 })
 	again, err := d.s.pickReplica("web")
 	if err != nil {

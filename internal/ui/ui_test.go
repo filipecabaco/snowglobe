@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +17,7 @@ import (
 
 // fakeAPI answers every request with its method and path.
 var fakeAPI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	io.WriteString(w, r.Method+" "+r.URL.Path)
+	_, _ = io.WriteString(w, r.Method+" "+r.URL.Path)
 })
 
 func serve(t *testing.T) (*Server, *httptest.Server) {
@@ -34,14 +35,14 @@ func do(t *testing.T, req *http.Request) (int, string, *http.Response) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	return resp.StatusCode, string(body), resp
 }
 
 func TestTheLinksTokenBecomesACookieAndEveryRequestNeedsIt(t *testing.T) {
 	s, ts := serve(t)
 	get := func(path string, cookie string) (int, string, *http.Response) {
-		req, _ := http.NewRequest("GET", ts.URL+path, nil)
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, http.NoBody)
 		if cookie != "" {
 			req.Header.Set("Cookie", "snowglobe_ui="+cookie)
 		}
@@ -110,7 +111,7 @@ func TestOtherHostsAndOriginsAreRefused(t *testing.T) {
 	if code := req("DELETE", "/api/v1/machines/m", "", ""); code != 403 {
 		t.Errorf("a DELETE with no origin: %d", code)
 	}
-	r, _ := http.NewRequest("GET", ts.URL+"/api/v1/machines/m/attach", nil)
+	r, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/machines/m/attach", http.NoBody)
 	r.Header.Set("Cookie", "snowglobe_ui="+s.Token)
 	r.Header.Set("Upgrade", "websocket")
 	r.Header.Set("Origin", "https://evil.example")
@@ -120,8 +121,10 @@ func TestOtherHostsAndOriginsAreRefused(t *testing.T) {
 }
 
 func TestLocalHost(t *testing.T) {
-	for host, want := range map[string]bool{"127.0.0.1:7777": true, "localhost:1": true, "[::1]:8": true, "localhost": true,
-		"127.0.0.1.nip.io:7777": false, "evil.example": false, "10.0.0.2:7777": false, "": false} {
+	for host, want := range map[string]bool{
+		"127.0.0.1:7777": true, "localhost:1": true, "[::1]:8": true, "localhost": true,
+		"127.0.0.1.nip.io:7777": false, "evil.example": false, "10.0.0.2:7777": false, "": false,
+	} {
 		if localHost(host) != want {
 			t.Errorf("%q: %v", host, !want)
 		}
@@ -162,14 +165,16 @@ func TestVendoredLibrariesAreTheManifests(t *testing.T) {
 			}
 		}
 	}
-	filepath.WalkDir(filepath.Join("static", "vendor"), func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(filepath.Join("static", "vendor"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			if name := filepath.ToSlash(strings.TrimPrefix(path, "static/")); !listed[name] {
 				t.Errorf("static/%s isn't in vendor.json", name)
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The UI's copies of the site's stylesheet, theme toggle and fonts are the site's own
@@ -183,7 +188,7 @@ func TestTheSitesFilesAreTheSame(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(site) != string(ours) {
+		if !bytes.Equal(site, ours) {
 			t.Errorf("internal/ui/static/%s differs from site/static/%s: copy it again", name, name)
 		}
 	}

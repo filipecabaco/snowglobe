@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,8 +35,8 @@ func startDetached(args []string) (*daemon.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer logf.Close()
-	cmd := exec.Command(exe, append([]string{"daemon"}, args...)...)
+	defer func() { _ = logf.Close() }()
+	cmd := exec.CommandContext(context.Background(), exe, append([]string{"daemon"}, args...)...) //nolint:gosec // this same executable, started as the daemon
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -47,13 +48,13 @@ func startDetached(args []string) (*daemon.Client, error) {
 	for {
 		select {
 		case err := <-exited:
-			return nil, fmt.Errorf("the daemon stopped as it started (%v): see %s", err, logPath)
+			return nil, fmt.Errorf("the daemon stopped as it started (%w): see %s", err, logPath)
 		case <-deadline:
 			return nil, fmt.Errorf("the daemon didn't answer in time: see %s", logPath)
 		case <-time.After(200 * time.Millisecond):
 			if c, ok := daemon.Find(); ok {
 				fmt.Printf("snowglobe daemon started (pid %d), its log at %s\n", cmd.Process.Pid, logPath)
-				cmd.Process.Release()
+				_ = cmd.Process.Release()
 				return c, nil
 			}
 		}

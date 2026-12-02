@@ -38,11 +38,11 @@ func Run(site, out string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best effort on the error paths: the success path closes it below
 	ok := false
 	defer func() {
 		if !ok {
-			os.Remove(out) // half an archive is none
+			_ = os.Remove(out) // half an archive is none
 		}
 	}()
 
@@ -70,7 +70,7 @@ func Run(site, out string) (int64, error) {
 		if rel == "." || d.IsDir() {
 			return nil
 		}
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) //nolint:gosec // the site is our own build output, read to pack it; a symlink in it is read like a file today
 		if err != nil {
 			return err
 		}

@@ -36,7 +36,7 @@ func assets() http.Handler {
 		if data, err := fs.ReadFile(files, name); err == nil {
 			h.Set("Content-Length", itoa(len(data)))
 			if r.Method == http.MethodGet {
-				w.Write(data)
+				_, _ = w.Write(data) //nolint:gosec // data is an embedded asset of ours, served with its own Content-Type
 			}
 			return
 		}
@@ -50,7 +50,7 @@ func assets() http.Handler {
 			h.Set("Content-Encoding", "gzip")
 			h.Set("Content-Length", itoa(len(data)))
 			if r.Method == http.MethodGet {
-				w.Write(data)
+				_, _ = w.Write(data) //nolint:gosec // data is an embedded asset of ours, served with its own Content-Type
 			}
 			return
 		}
@@ -60,7 +60,7 @@ func assets() http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet {
-			io.Copy(w, zr)
+			_, _ = io.Copy(w, zr) //nolint:gosec // zr unpacks an embedded asset of ours (internal/ui/packed), not input
 		}
 	})
 }
@@ -85,7 +85,7 @@ func contentType(name string) string {
 }
 
 func acceptsGzip(r *http.Request) bool {
-	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
 		enc, q, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if strings.EqualFold(strings.TrimSpace(enc), "gzip") && strings.TrimSpace(q) != "q=0" {
 			return true

@@ -16,7 +16,7 @@ func Run(dir string, port int) error {
 	}
 	addr := fmt.Sprintf("localhost:%d", port)
 	fmt.Printf("Serving %s at http://%s\n", dir, addr)
-	return http.ListenAndServe(addr, h)
+	return http.ListenAndServe(addr, h) //nolint:gosec // a local preview server on localhost, run until interrupted
 }
 
 // Handler serves the built site in dir as files.

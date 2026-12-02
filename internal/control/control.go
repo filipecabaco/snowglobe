@@ -118,9 +118,9 @@ func JobLimited(ctx context.Context, sock, name string, req JobRequest, keep int
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// Given up: the connection closed, which ends the wait below
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	// The request as it is, and the mode: what the machine's control socket reads
 	data, err := json.Marshal(struct {
@@ -133,7 +133,7 @@ func JobLimited(ctx context.Context, sock, name string, req JobRequest, keep int
 	if _, err := conn.Write(append(data, '\n')); err != nil {
 		return nil, err
 	}
-	conn.SetReadDeadline(time.Now().Add(time.Duration(req.Timeout+30) * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(time.Duration(req.Timeout+30) * time.Second))
 	// 64 KiB: readClipped takes the line in pieces, so a bigger buffer only costs memory, once
 	// per job in flight (50 at once held 50 MiB of them)
 	line, cutOutput, cutOut, err := readClipped(bufio.NewReaderSize(conn, 64<<10), keep)
@@ -161,6 +161,8 @@ func JobLimited(ctx context.Context, sock, name string, req JobRequest, keep int
 // and keep of the files in its "out" together (0: everything). Both are base64 strings, cut on a
 // whole group of 4 characters so that what is kept still decodes; what is dropped is counted, in
 // bytes decoded (about: to a few bytes). Keys and every other value are kept whole.
+//
+//nolint:gocognit // One pass over the line as a small JSON scanner: its states read best together.
 func readClipped(r *bufio.Reader, keep int64) (line []byte, cutOutput, cutOut int64, err error) {
 	type level struct{ object, key bool }
 	var (
@@ -253,31 +255,31 @@ func readClipped(r *bufio.Reader, keep int64) (line []byte, cutOutput, cutOut in
 
 // ask sends one JSON line to sock and reads one back into v, within d.
 func ask(sock string, req any, v any, d time.Duration) (net.Conn, *bufio.Reader, error) {
-	conn, err := net.Dial("unix", sock)
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "unix", sock)
 	if err != nil {
 		return nil, nil, err
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, err
 	}
-	conn.SetDeadline(time.Now().Add(d))
+	_ = conn.SetDeadline(time.Now().Add(d))
 	if _, err := conn.Write(append(data, '\n')); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, err
 	}
 	r := bufio.NewReader(conn)
 	line, err := r.ReadBytes('\n')
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, fmt.Errorf("no answer: %w", err)
 	}
 	if err := json.Unmarshal(line, v); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, fmt.Errorf("answer %q: %w", strings.TrimSpace(string(line)), err)
 	}
-	conn.SetDeadline(time.Time{})
+	_ = conn.SetDeadline(time.Time{})
 	return conn, r, nil
 }
 
@@ -323,7 +325,7 @@ func SpawnWith(server, name string, o SpawnOptions) (*Spawned, error) {
 	if err != nil {
 		return nil, fmt.Errorf("spawn %s: %w", name, err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if s.Error != "" {
 		return nil, errors.New(s.Error)
 	}
@@ -350,7 +352,7 @@ func Save(sock, path string) (*Saved, error) {
 	if err != nil {
 		return nil, fmt.Errorf("save: %w", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if answer.Error != "" {
 		return nil, errors.New(answer.Error)
 	}
@@ -369,7 +371,7 @@ func Connect(sock string, port int) (net.Conn, error) {
 		return nil, err
 	}
 	if answer.Error != "" || answer.Connected != port {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("connect %d: %s", port, answer.Error)
 	}
 	if r.Buffered() > 0 {
@@ -393,17 +395,17 @@ func CloseWrite(c net.Conn) {
 		c = b.Conn
 	}
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {
-		cw.CloseWrite()
+		_ = cw.CloseWrite()
 	}
 }
 
 // Alive says whether something answers on the control socket sock.
 func Alive(sock string) bool {
-	c, err := net.DialTimeout("unix", sock, time.Second)
+	c, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "unix", sock)
 	if err != nil {
 		return false
 	}
-	c.Close()
+	_ = c.Close()
 	return true
 }
 
@@ -425,8 +427,7 @@ func Linker(sock string) (*net.UnixConn, *bufio.Reader, error) {
 		Linker bool `json:"linker"`
 	}
 	conn, r, err := ask(sock, map[string]any{"mode": "linker"}, &answer, 10*time.Second)
-	var syntax *json.SyntaxError
-	if errors.As(err, &syntax) {
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
 		// "snowglobe: unknown request": a snowglobe-vm from before link channels
 		return nil, nil, errors.New("link channel: this machine's snowglobe-vm has none (update it)")
 	}
@@ -435,7 +436,7 @@ func Linker(sock string) (*net.UnixConn, *bufio.Reader, error) {
 	}
 	uc, ok := conn.(*net.UnixConn)
 	if !answer.Linker || !ok {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, errors.New("link channel: this machine's snowglobe-vm has none (update it)")
 	}
 	return uc, r, nil
@@ -450,14 +451,13 @@ func RestartApp(sock string) error {
 		Error     string `json:"error"`
 	}
 	conn, _, err := ask(sock, map[string]any{"mode": "restart_app"}, &answer, 2*time.Minute)
-	var syntax *json.SyntaxError
-	if errors.As(err, &syntax) {
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return errors.New("restart_app: this machine's snowglobe-vm can't (update it)")
 	}
 	if err != nil {
 		return fmt.Errorf("restart_app: %w", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if answer.Error != "" {
 		return errors.New(answer.Error)
 	}
@@ -481,7 +481,7 @@ func SetLinks(sock string, links []Link) error {
 	if err != nil {
 		return fmt.Errorf("links: %w", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if answer.Error != "" {
 		return errors.New(answer.Error)
 	}

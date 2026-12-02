@@ -31,7 +31,7 @@ func (f *fakeProvider) handler(t *testing.T) http.Handler {
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer 0123456789abcdef" {
-				http.Error(w, `{"error":"a token is needed"}`, 401)
+				http.Error(w, `{"error":"a token is needed"}`, http.StatusUnauthorized)
 				return
 			}
 			h(w, r)
@@ -43,14 +43,14 @@ func (f *fakeProvider) handler(t *testing.T) http.Handler {
 		f.contexts++
 		f.mu.Unlock()
 		if r.URL.Query().Get("format") != "zst" || len(data) == 0 {
-			http.Error(w, `{"error":"bad context"}`, 400)
+			http.Error(w, `{"error":"bad context"}`, http.StatusBadRequest)
 			return
 		}
-		json.NewEncoder(w).Encode(daemon.ContextUpload{Context: "ctx-abcdef", Digest: "sha256:00", Files: 2, Bytes: 20})
+		_ = json.NewEncoder(w).Encode(daemon.ContextUpload{Context: "ctx-abcdef", Digest: "sha256:00", Files: 2, Bytes: 20})
 	}))
 	mux.HandleFunc("POST /v1/builds", auth(func(w http.ResponseWriter, r *http.Request) {
 		var req daemon.BuildRequest
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		f.builds = append(f.builds, req)
 		cached := len(f.builds) > 1
@@ -60,7 +60,7 @@ func (f *fakeProvider) handler(t *testing.T) http.Handler {
 			b.Status, b.Cached = "done", true
 			b.Ended = &b.Created
 		}
-		json.NewEncoder(w).Encode(b)
+		_ = json.NewEncoder(w).Encode(b)
 	}))
 	mux.HandleFunc("GET /v1/builds/build-1/log", auth(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("follow") != "1" {
@@ -69,7 +69,7 @@ func (f *fakeProvider) handler(t *testing.T) http.Handler {
 		f.mu.Lock()
 		f.logRead = true
 		f.mu.Unlock()
-		io.WriteString(w, "==> building\n==> packed\n")
+		_, _ = io.WriteString(w, "==> building\n==> packed\n")
 	}))
 	mux.HandleFunc("GET /v1/builds/build-1", auth(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -79,12 +79,12 @@ func (f *fakeProvider) handler(t *testing.T) http.Handler {
 		if done {
 			b.Status = "done"
 		}
-		json.NewEncoder(w).Encode(b)
+		_ = json.NewEncoder(w).Encode(b)
 	}))
 	mux.HandleFunc("GET /v1/builds/build-1/artifact", auth(func(w http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256(f.artifact)
 		w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
-		w.Write(f.artifact)
+		_, _ = w.Write(f.artifact)
 	}))
 	return mux
 }
@@ -97,8 +97,8 @@ func TestProvideBuildsOnTheDaemonAndDownloadsTheSite(t *testing.T) {
 	t.Setenv("SNOWGLOBE_DAEMON", srv.URL)
 	t.Setenv("SNOWGLOBE_DAEMON_TOKEN", "0123456789abcdef")
 	dir := filepath.Join(t.TempDir(), "my app")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
+	must(t, os.MkdirAll(dir, 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o644))
 	out := filepath.Join(t.TempDir(), "site.tar.zst")
 	code, stdout, stderr := cli(t, "provide", dir, "--kernel", "linux", "--network", "fetch", "--cpus", "2", "-o", out)
 	sum := sha256.Sum256(f.artifact)
@@ -127,7 +127,7 @@ func TestProvideBuildsOnTheDaemonAndDownloadsTheSite(t *testing.T) {
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/artifact") {
 			w.Header().Set("ETag", `"0000"`)
-			w.Write(f.artifact)
+			_, _ = w.Write(f.artifact)
 			return
 		}
 		f.handler(t).ServeHTTP(w, r)

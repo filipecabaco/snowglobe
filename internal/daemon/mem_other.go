@@ -3,7 +3,7 @@
 package daemon
 
 import (
-	"fmt"
+	"context"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -13,7 +13,7 @@ import (
 // set size. That counts in full the pages forks share with their template, so a budget is reached
 // sooner than on Linux (which measures each fork's share). 0 if it is gone.
 func processMemory(pid int) int64 {
-	out, err := exec.Command("ps", "-o", "rss=", "-p", fmt.Sprint(pid)).Output()
+	out, err := exec.CommandContext(context.Background(), "ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return 0
 	}

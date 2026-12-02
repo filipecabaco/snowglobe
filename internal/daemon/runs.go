@@ -185,7 +185,7 @@ func (s *Server) runRoutes(mux Router) {
 			reply(w, nil, err)
 			return
 		}
-		v, err := s.SubmitRun(req)
+		v, err := s.SubmitRun(req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, r *http.Request) {

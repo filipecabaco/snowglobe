@@ -25,7 +25,7 @@ func linksOf(t *testing.T, d *daemonUnderTest, machine string) []control.Link {
 	if err != nil {
 		return nil
 	}
-	json.Unmarshal(data, &ls)
+	_ = json.Unmarshal(data, &ls)
 	return ls
 }
 
@@ -41,10 +41,10 @@ func dialAs(t *testing.T, d *daemonUnderTest, machine, url string) (string, erro
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	data, _ := json.Marshal(map[string]any{"mode": "dial", "url": url})
-	c.Write(append(data, '\n'))
-	c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	_, _ = c.Write(append(data, '\n'))
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
 	var answer struct {
 		Echo  string `json:"echo"`
 		Error string `json:"error"`
@@ -65,7 +65,7 @@ func TestLinksLetMachinesReachEachOtherByNameOverSocketsOfTheirOwn(t *testing.T)
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "py"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("py")
+	defer func() { _ = d.c.RemoveTemplate("py") }()
 	for _, n := range []string{"app", "db"} {
 		if _, err := d.c.Up(Up{Template: "py", Name: n}); err != nil {
 			t.Fatal(err)
@@ -94,13 +94,13 @@ func TestLinksLetMachinesReachEachOtherByNameOverSocketsOfTheirOwn(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Write([]byte("ping"))
+	_, _ = c.Write([]byte("ping"))
 	buf := make([]byte, 4)
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
 		t.Errorf("through the link: %q %v", buf, err)
 	}
-	c.Close()
+	_ = c.Close()
 
 	// As the machine itself reaches it: confined, it connects to no Unix socket, and asks its
 	// daemon for the connection on its link channel instead
@@ -166,7 +166,7 @@ func TestLinksLetMachinesReachEachOtherByNameOverSocketsOfTheirOwn(t *testing.T)
 		t.Errorf("app's links after removing one: %+v", got)
 	}
 	if c, err := net.DialTimeout("unix", sock, time.Second); err == nil {
-		c.Close()
+		_ = c.Close()
 		t.Error("the removed link's socket still answers")
 	}
 	if err := d.c.RemoveMachine("db"); err != nil {
@@ -202,7 +202,7 @@ func TestAnInstancesLinksStayInIt(t *testing.T) {
 		if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: n}); err != nil {
 			t.Fatal(err)
 		}
-		defer d.c.RemoveTemplate(n)
+		defer func() { _ = d.c.RemoveTemplate(n) }() //nolint:gocritic // both templates stay until the test ends
 	}
 	for _, i := range []string{"i1", "i2"} {
 		for _, tpl := range []string{"app", "db"} {
@@ -256,7 +256,7 @@ func TestEgressIsNoneInternetOrPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("py")
+	defer func() { _ = d.c.RemoveTemplate("py") }()
 	if t1.Egress != "none" {
 		t.Errorf("egress: %q", t1.Egress)
 	}

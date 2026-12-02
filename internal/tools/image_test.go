@@ -154,21 +154,33 @@ func TestJITArgs(t *testing.T) {
 
 func TestNetworkArgs(t *testing.T) {
 	ca := filepath.Join(t.TempDir(), "ca.pem")
-	os.WriteFile(ca, []byte("cert"), 0o644)
+	mustWrite(t, ca, []byte("cert"), 0o644)
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
 		want []string
 	}{
 		{"nothing set", nil, nil},
-		{"a remote proxy", map[string]string{"HTTPS_PROXY": "http://proxy.corp:3128"},
-			[]string{"-e", "HTTPS_PROXY=http://proxy.corp:3128"}},
-		{"a proxy on the host's loopback shares its network", map[string]string{"http_proxy": "127.0.0.1:8080"},
-			[]string{"-e", "http_proxy=127.0.0.1:8080", "--network", "host"}},
-		{"loopback in NO_PROXY isn't a proxy", map[string]string{"NO_PROXY": "localhost"},
-			[]string{"-e", "NO_PROXY=localhost"}},
-		{"the CA bundle is mounted", map[string]string{"SSL_CERT_FILE": ca},
-			[]string{"-v", ca + ":/etc/snowglobe/ca-bundle.pem:ro", "-e", "SSL_CERT_FILE=/etc/snowglobe/ca-bundle.pem"}},
+		{
+			"a remote proxy",
+			map[string]string{"HTTPS_PROXY": "http://proxy.corp:3128"},
+			[]string{"-e", "HTTPS_PROXY=http://proxy.corp:3128"},
+		},
+		{
+			"a proxy on the host's loopback shares its network",
+			map[string]string{"http_proxy": "127.0.0.1:8080"},
+			[]string{"-e", "http_proxy=127.0.0.1:8080", "--network", "host"},
+		},
+		{
+			"loopback in NO_PROXY isn't a proxy",
+			map[string]string{"NO_PROXY": "localhost"},
+			[]string{"-e", "NO_PROXY=localhost"},
+		},
+		{
+			"the CA bundle is mounted",
+			map[string]string{"SSL_CERT_FILE": ca},
+			[]string{"-v", ca + ":/etc/snowglobe/ca-bundle.pem:ro", "-e", "SSL_CERT_FILE=/etc/snowglobe/ca-bundle.pem"},
+		},
 		{"a CA bundle that isn't there isn't", map[string]string{"SSL_CERT_FILE": ca + ".missing"}, nil},
 	} {
 		for _, v := range append(proxyVars, "SSL_CERT_FILE") {
@@ -210,11 +222,19 @@ func tgz(t *testing.T, files map[string]string) string {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for name, data := range files {
-		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg})
-		tw.Write([]byte(data))
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	tw.Close()
-	gz.Close()
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(t.TempDir(), "a.tgz")
 	if err := os.WriteFile(file, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
@@ -243,7 +263,7 @@ func TestExtractMembers(t *testing.T) {
 		t.Errorf("a missing member: %v", err)
 	}
 	notGzip := filepath.Join(t.TempDir(), "x.tgz")
-	os.WriteFile(notGzip, []byte("plain text, not gzip"), 0o644)
+	mustWrite(t, notGzip, []byte("plain text, not gzip"), 0o644)
 	if err := extractMembers(notGzip, members, out); err == nil {
 		t.Error("not a gzip")
 	}
@@ -268,8 +288,8 @@ func TestFetchSiteRefusesADownloadWithTheWrongChecksum(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := filepath.Join(dir, "snowglobe", "site", sum[:16]+"-"+url[strings.LastIndex(url, "/")+1:])
-	os.MkdirAll(filepath.Dir(local), 0o755)
-	os.WriteFile(local, []byte("tampered"), 0o644)
+	mustMkdir(t, filepath.Dir(local))
+	mustWrite(t, local, []byte("tampered"), 0o644)
 	if err := FetchSite(t.TempDir()); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("got %v", err)
 	}
@@ -328,5 +348,21 @@ func TestSnapshotRunsTheVMInTheToolsImage(t *testing.T) {
 	}
 	if got := calls(t, log)[0]; strings.Contains(got, "HTTPS_PROXY") || strings.Contains(got, "--ready") || strings.Contains(got, "--sandbox") || strings.Contains(got, "--memory-cgroup") || strings.Contains(got, "--zstd-level") {
 		t.Errorf("offline: %s", got)
+	}
+}
+
+// mustWrite writes a test's file, and fails the test if it can't.
+func mustWrite(t *testing.T, name string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(name, data, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustMkdir makes a test's directory, and fails the test if it can't.
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }

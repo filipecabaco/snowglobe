@@ -274,8 +274,7 @@ func errStatus(status int, format string, a ...any) error {
 
 // statusOf is the HTTP status an error answers with: its own, else 500.
 func statusOf(err error) int {
-	var a *apiError
-	if errors.As(err, &a) {
+	if a, ok := errors.AsType[*apiError](err); ok {
 		return a.status
 	}
 	return 500

@@ -17,8 +17,8 @@ func stubborn(t *testing.T) (*exec.Cmd, chan struct{}) {
 		t.Fatal(err)
 	}
 	reaped := make(chan struct{})
-	go func() { cmd.Wait(); close(reaped) }()
-	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-reaped })
+	go func() { _ = cmd.Wait(); close(reaped) }()
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-reaped })
 	// Its trap is set once it has a child
 	time.Sleep(200 * time.Millisecond)
 	return cmd, reaped
@@ -74,16 +74,13 @@ func TestStopGroupsSkipsWhatWasReapedDuringTheGrace(t *testing.T) {
 	go func() {
 		// The group goes (its leader reaped) while the grace runs
 		time.Sleep(100 * time.Millisecond)
-		syscall.Kill(-pid, syscall.SIGKILL)
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
 		<-reaped
 		gone.Store(true)
 	}()
 	start := time.Now()
 	stopGroups([]int{pid}, nil, func(int) bool {
-		if gone.Load() {
-			return false
-		}
-		return true
+		return !gone.Load()
 	})
 	if time.Since(start) > time.Second {
 		t.Fatal("it waited out the grace for a group that was gone")

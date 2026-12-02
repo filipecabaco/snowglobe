@@ -75,7 +75,7 @@ func TestAForkInstanceIsDetachedNamedAndLastsOneCommand(t *testing.T) {
 }
 
 func TestOnlyShRunsOnAForkInstance(t *testing.T) {
-	reqs := fakeJobInstance(t, "tpl", func(jobRequest) any { return JobResult{Status: status(0), Output: []byte("ok\n")} })
+	reqs := fakeJobInstance(t, "tpl", func(jobRequest) any { return JobResult{Status: new(0), Output: []byte("ok\n")} })
 	st, dir, _ := loadNative("tpl")
 	st.Fork = true
 	if err := writeState(dir, *st); err != nil {

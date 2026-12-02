@@ -29,7 +29,9 @@ func TestListBlobs(t *testing.T) {
 
 func TestBlobSizesChunked(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "filesystem.json")
-	os.WriteFile(file, []byte(chunkedFS), 0o644)
+	if err := os.WriteFile(file, []byte(chunkedFS), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	sizes, err := BlobSizes(file)
 	if err != nil {
 		t.Fatal(err)

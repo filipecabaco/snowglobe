@@ -22,11 +22,27 @@ func cli(t *testing.T, args ...string) (int, string, string) {
 		*f = w
 		done := make(chan string)
 		go func() { data, _ := io.ReadAll(r); done <- string(data) }()
-		return func() string { w.Close(); *f = old; return <-done }
+		return func() string { _ = w.Close(); *f = old; return <-done }
 	}
 	stdout, stderr := capture(&os.Stdout), capture(&os.Stderr)
 	code := run(args)
 	return code, stdout(), stderr()
+}
+
+// must fails the test on an error from its setup.
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustWrite writes data to w, failing the test if it can't.
+func mustWrite(t testing.TB, w io.Writer, data []byte) {
+	t.Helper()
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // isolated keeps the run away from this machine's instances, cache and Docker.
@@ -106,8 +122,8 @@ func TestPackPoolAndWarm(t *testing.T) {
 	root := t.TempDir()
 	site := filepath.Join(root, "demo")
 	write := func(p, data string) {
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte(data), 0o644)
+		must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		must(t, os.WriteFile(p, []byte(data), 0o644))
 	}
 	write(filepath.Join(site, ".snowglobe"), "")
 	write(filepath.Join(site, "run.json"), `{"title":"demo"}`)
@@ -173,7 +189,7 @@ func TestParseTakesFlagsAnywhere(t *testing.T) {
 func TestToolsPrintsTheImagesTag(t *testing.T) {
 	isolated(t)
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	must(t, os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
 	t.Setenv("PATH", bin)
 	if code, out, _ := cli(t, "tools"); code != 0 || !strings.HasPrefix(out, "snowglobe-tools:") {
 		t.Errorf("%d %q", code, out)
@@ -185,8 +201,8 @@ func TestMCPNeedsARuntimeToStartTheSite(t *testing.T) {
 	isolated(t)
 	t.Setenv("SNOWGLOBE_VM", "")
 	site := t.TempDir()
-	os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"title":"demo","network":"none"}`), 0o644)
-	os.MkdirAll(filepath.Join(site, "system", "filesystem"), 0o755)
+	must(t, os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"title":"demo","network":"none"}`), 0o644))
+	must(t, os.MkdirAll(filepath.Join(site, "system", "filesystem"), 0o755))
 	code, _, errOut := cli(t, "mcp", site)
 	if code != 1 || !strings.Contains(errOut, "no snowglobe-vm for this system") {
 		t.Errorf("%d %q", code, errOut)

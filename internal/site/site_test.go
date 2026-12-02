@@ -57,12 +57,12 @@ func TestFingerprintBindsMachineAndBaseAssets(t *testing.T) {
 			continue // the SMP build doesn't use this asset
 		}
 		file := filepath.Join(dir, name)
-		os.WriteFile(file, []byte("changed"), 0o644)
+		mustWrite(t, file, []byte("changed"))
 		id, err := Fingerprint(dir, p)
 		if err != nil || id == original {
 			t.Errorf("changed %s didn't change fingerprint: %v", name, err)
 		}
-		os.WriteFile(file, []byte(name), 0o644)
+		mustWrite(t, file, []byte(name))
 	}
 	if err := Render(dir, p); err != nil {
 		t.Fatal(err)
@@ -72,11 +72,11 @@ func TestFingerprintBindsMachineAndBaseAssets(t *testing.T) {
 		t.Error("page must embed the fingerprint")
 	}
 	// Builds prune the unused single/SMP runtime; it must not be required for this machine.
-	os.Remove(filepath.Join(dir, "armless/armless.wasm"))
+	os.Remove(filepath.Join(dir, "armless", "armless.wasm"))
 	if _, err := Fingerprint(dir, p); err != nil {
 		t.Errorf("SMP fingerprint requires unused single-CPU runtime: %v", err)
 	}
-	os.Remove(filepath.Join(dir, "system/state.bin.zst"))
+	os.Remove(filepath.Join(dir, "system", "state.bin.zst"))
 	if _, err := Fingerprint(dir, p); err == nil {
 		t.Error("missing snapshot must fail rather than use an empty identity")
 	}
@@ -84,8 +84,10 @@ func TestFingerprintBindsMachineAndBaseAssets(t *testing.T) {
 
 func TestOneCPUOffline(t *testing.T) {
 	page, dir := render(t, Page{Title: "Demo <1>", MemoryMB: 256, Network: "none", CPUs: 1, ConsoleCols: 90, ConsoleRows: 30})
-	for _, want := range []string{`<script src="armless/armless.js?v=`, "memory_mb: 256", "const cpus = 1 ;",
-		"Demo &lt;1&gt;", "term.resize( 90 , 30 )"} {
+	for _, want := range []string{
+		`<script src="armless/armless.js?v=`, "memory_mb: 256", "const cpus = 1 ;",
+		"Demo &lt;1&gt;", "term.resize( 90 , 30 )",
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -121,11 +123,13 @@ func TestSessionControlsAndSafeReload(t *testing.T) {
 
 func TestWorkspaceShowsSaveControlsAndExplicitMethods(t *testing.T) {
 	page, _ := render(t, Page{Title: "Workspace demo", MemoryMB: 256, Network: "none", CPUs: 1})
-	for _, want := range []string{`id="workspace-bar"`, `>Save / restore</summary>`, `id="session-method"`,
+	for _, want := range []string{
+		`id="workspace-bar"`, `>Save / restore</summary>`, `id="session-method"`,
 		`value="browser"`, `value="backup"`, `value="folder"`, `id="session-filename"`,
 		`id="session-autosave"`, `value="60000"`, `value="300000"`, `value="900000"`, `value="off"`,
 		`id="session-hint"`, `id="session-last-save"`, `id="session-changes"`, `id="session-paused"`,
-		`>Saved workspaces</summary>`, `>Recovery</summary>`, `id="session-open"`} {
+		`>Saved workspaces</summary>`, `>Recovery</summary>`, `id="session-open"`,
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("simple save UI lacks %q", want)
 		}
@@ -145,8 +149,10 @@ func TestWorkspaceShowsSaveControlsAndExplicitMethods(t *testing.T) {
 
 func TestTheGPUWithItsBudgetAndNoNetwork(t *testing.T) {
 	page, _ := render(t, Page{Title: "Demo", MemoryMB: 512, Network: "none", GPU: true, GPUMemoryMB: 12288, CPUs: 1})
-	for _, want := range []string{`<script src="armless/armless-gpu.js?v=`, "network: { allow: () => false }",
-		"gpu: { max_memory: 12288 * 1048576 }", "your GPU through WebGPU"} {
+	for _, want := range []string{
+		`<script src="armless/armless-gpu.js?v=`, "network: { allow: () => false }",
+		"gpu: { max_memory: 12288 * 1048576 }", "your GPU through WebGPU",
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -196,29 +202,26 @@ func TestTunnels(t *testing.T) {
 }
 
 func TestTunnelToken(t *testing.T) {
-	page, _ := render(t, Page{Title: "Demo", MemoryMB: 512, Network: "fetch", CPUs: 1, TunnelToken: "https://gw.example.com/token",
-		Tunnels: []tunnel.Tunnel{{Host: "db.internal", Port: 5432, URL: "wss://gw.example.com/db?token={token}"}}})
-	for _, want := range []string{`const tunnelToken = "https://gw.example.com/token";`,
-		`tunnels: withTokens([{"host":"db.internal","port":5432,"url":"wss://gw.example.com/db?token={token}"}])`} {
+	page, _ := render(t, Page{
+		Title: "Demo", MemoryMB: 512, Network: "fetch", CPUs: 1, TunnelToken: "https://gw.example.com/token",
+		Tunnels: []tunnel.Tunnel{{Host: "db.internal", Port: 5432, URL: "wss://gw.example.com/db?token={token}"}},
+	})
+	for _, want := range []string{
+		`const tunnelToken = "https://gw.example.com/token";`,
+		`tunnels: withTokens([{"host":"db.internal","port":5432,"url":"wss://gw.example.com/db?token={token}"}])`,
+	} {
 		if !strings.Contains(page, want) {
 			i := strings.Index(page, "const tunnelToken")
 			t.Errorf("page lacks %s\ngot: %s", want, page[i:min(i+700, len(page))])
 		}
 	}
-	plain, _ := render(t, Page{Title: "Demo", MemoryMB: 512, Network: "fetch", CPUs: 1,
-		Tunnels: []tunnel.Tunnel{{Port: 5432, URL: "ws://127.0.0.1:6543"}}})
+	plain, _ := render(t, Page{
+		Title: "Demo", MemoryMB: 512, Network: "fetch", CPUs: 1,
+		Tunnels: []tunnel.Tunnel{{Port: 5432, URL: "ws://127.0.0.1:6543"}},
+	})
 	if strings.Contains(plain, "withTokens") || strings.Contains(plain, "tunnelToken") {
 		t.Error("without a token endpoint the tunnels go in as they are")
 	}
-}
-
-func flat(t *testing.T, file string) string {
-	t.Helper()
-	data, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Join(strings.Fields(string(data)), " ")
 }
 
 func lacks(t *testing.T, what, page string, wants ...string) {
@@ -303,14 +306,18 @@ func TestBuildFilesCarryTheAssetVersion(t *testing.T) {
 		t.Errorf("want the stylesheet and seven scripts, got %d", len(tags))
 	}
 	// Every file the machine and the page fetch
-	for _, url := range []string{`versioned("armless/armless.wasm")`, `versioned("armless/armless-smp.wasm")`,
+	for _, url := range []string{
+		`versioned("armless/armless.wasm")`, `versioned("armless/armless-smp.wasm")`,
 		`versioned("system/filesystem.json")`, `initial_state: versioned("system/state.bin.zst")`,
 		`versioned("system/warm.pack")`, `versioned("system/tls.json")`, `fetch(versioned("system/console.bin"))`,
-		`host.boot(sessions.initialState ?? versioned("system/state.bin.zst"), "raw", sessions.processState ?? null, sessions.processSavedAt ?? null)`} {
+		`host.boot(sessions.initialState ?? versioned("system/state.bin.zst"), "raw", sessions.processState ?? null, sessions.processSavedAt ?? null)`,
+	} {
 		lacks(t, "the page", page, url)
 	}
-	for _, bare := range []string{`"armless/armless.wasm"`, `"system/state.bin.zst"`, `"system/filesystem.json"`, `"system/warm.pack"`,
-		`"system/console.bin"`, `"system/tls.json"`} {
+	for _, bare := range []string{
+		`"armless/armless.wasm"`, `"system/state.bin.zst"`, `"system/filesystem.json"`, `"system/warm.pack"`,
+		`"system/console.bin"`, `"system/tls.json"`,
+	} {
 		if strings.Count(page, bare) != strings.Count(page, "versioned("+bare+")") {
 			t.Errorf("the page asks for %s without its version", bare)
 		}
@@ -322,8 +329,8 @@ func TestBuildFilesCarryTheAssetVersion(t *testing.T) {
 	// workspaces are bound to it) is not computed from them
 	for _, name := range []string{"system/warm.pack", "system/console.bin", "xterm/xterm.js", "xterm/xterm.css", "xterm/addon-fit.js"} {
 		file := filepath.Join(dir, name)
-		os.MkdirAll(filepath.Dir(file), 0o755)
-		os.WriteFile(file, []byte(name), 0o644)
+		mustMkdir(t, filepath.Dir(file))
+		mustWrite(t, file, []byte(name))
 		changed, err := assetVersion(dir, "test-build")
 		if err != nil {
 			t.Fatal(err)
@@ -369,20 +376,44 @@ func TestASiteWithNoKernelRestoresItsProcessWithItsState(t *testing.T) {
 	// The process is half of the snapshot: saves are bound to it too
 	dir := t.TempDir()
 	for _, name := range []string{"system/filesystem.json", "system/state.bin.zst", "system/user.bin", "armless/armless.js", "armless/armless.wasm"} {
-		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
-		os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644)
+		mustMkdir(t, filepath.Dir(filepath.Join(dir, name)))
+		mustWrite(t, filepath.Join(dir, name), []byte(name))
 	}
 	p := Page{MemoryMB: 256, CPUs: 1, Network: "none", User: true}
 	before, err := Fingerprint(dir, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(dir, "system/user.bin"), []byte("another process"), 0o644)
+	mustWrite(t, filepath.Join(dir, "system", "user.bin"), []byte("another process"))
 	if after, _ := Fingerprint(dir, p); after == before {
 		t.Error("a changed user.bin didn't change the fingerprint")
 	}
-	os.Remove(filepath.Join(dir, "system/user.bin"))
+	os.Remove(filepath.Join(dir, "system", "user.bin"))
 	if _, err := Fingerprint(dir, p); err == nil {
 		t.Error("a site with no kernel and no user.bin must fail")
+	}
+}
+
+// mustWrite writes a test's file, and fails the test if it can't.
+func mustWrite(t *testing.T, name string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(name, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustMkdir makes a test's directory, and fails the test if it can't.
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustSymlink makes a test's symlink, and fails the test if it can't.
+func mustSymlink(t *testing.T, oldname, newname string) {
+	t.Helper()
+	if err := os.Symlink(oldname, newname); err != nil {
+		t.Fatal(err)
 	}
 }

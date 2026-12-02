@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"fmt"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -134,8 +134,8 @@ func Kernel(version string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(version, "v") {
-		name := "snowglobe-boot_" + strings.TrimPrefix(version, "v") + "_arm64.tar.gz"
+	if after, ok := strings.CutPrefix(version, "v"); ok {
+		name := "snowglobe-boot_" + after + "_arm64.tar.gz"
 		dest := filepath.Join(cache, "snowglobe", "boot", name)
 		if _, err := os.Stat(dest); err == nil {
 			return dest, nil
@@ -145,7 +145,7 @@ func Kernel(version string) (string, error) {
 		}
 	}
 	if !native.DockerAvailable() {
-		return "", fmt.Errorf("no kernel for builds without Docker: use a release of snowglobe, or set SNOWGLOBE_BOOT to a snowglobe-boot archive")
+		return "", errors.New("no kernel for builds without Docker: use a release of snowglobe, or set SNOWGLOBE_BOOT to a snowglobe-boot archive")
 	}
 	sum := sha256.Sum256(kernelDockerfile)
 	dest := filepath.Join(cache, "snowglobe", "boot", "built-"+hex.EncodeToString(sum[:8])+".tar.gz")
@@ -192,7 +192,7 @@ func BuildKernel(dest string) error {
 		err = os.Rename(tmp, dest)
 	}
 	if err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 	}
 	return err
 }

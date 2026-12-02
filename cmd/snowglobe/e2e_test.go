@@ -14,11 +14,13 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +57,8 @@ func (e *e2e) run(t *testing.T, stdin io.Reader, args ...string) (string, int) {
 	cmd.Stdin = stdin
 	out, err := cmd.CombinedOutput()
 	code := 0
-	if x, ok := err.(*exec.ExitError); ok {
+	x := &exec.ExitError{}
+	if errors.As(err, &x) {
 		code = x.ExitCode()
 	} else if err != nil {
 		t.Fatalf("snowglobe %v: %v", args, err)
@@ -80,7 +83,7 @@ func events(t *testing.T, dir string) []map[string]any {
 		return nil
 	}
 	var all []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		var ev map[string]any
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			t.Fatalf("events.jsonl: %q: %v", line, err)
@@ -94,8 +97,8 @@ func events(t *testing.T, dir string) []map[string]any {
 func event(t *testing.T, dir, kind string, match map[string]any) map[string]any {
 	t.Helper()
 	evs := events(t, dir)
-	for i := len(evs) - 1; i >= 0; i-- {
-		ev := evs[i]
+	for _, ev := range slices.Backward(evs) {
+
 		if ev["event"] != kind {
 			continue
 		}
@@ -265,9 +268,9 @@ func (e *e2e) nativeInstance(t *testing.T) {
 
 	// cp, both ways, a file and a directory
 	local := t.TempDir()
-	os.WriteFile(filepath.Join(local, "f"), []byte("payload\n"), 0o644)
-	os.MkdirAll(filepath.Join(local, "d", "sub"), 0o755)
-	os.WriteFile(filepath.Join(local, "d", "sub", "g"), []byte("deep\n"), 0o644)
+	must(t, os.WriteFile(filepath.Join(local, "f"), []byte("payload\n"), 0o644))
+	must(t, os.MkdirAll(filepath.Join(local, "d", "sub"), 0o755))
+	must(t, os.WriteFile(filepath.Join(local, "d", "sub", "g"), []byte("deep\n"), 0o644))
 	e.must(t, 0, "cp", filepath.Join(local, "f"), name+":/tmp/e2e/f")
 	e.must(t, 0, "cp", filepath.Join(local, "d"), name+":/tmp/e2e/d")
 	back := t.TempDir()
@@ -377,7 +380,7 @@ func (e *e2e) nativeStopFile(t *testing.T) {
 	e.must(t, 0, "run", e.site, "--runtime", "native", "--name", name, "--detach", "--log-dir", logs, "--stop-file", stop)
 	defer e.run(t, nil, "stop", name)
 	e.must(t, 0, "sh", name, "true")
-	os.WriteFile(stop, nil, 0o644)
+	must(t, os.WriteFile(stop, nil, 0o644))
 	waitFor(t, 30*time.Second, "the instance to stop", func() bool {
 		return !strings.Contains(e.must(t, 0, "ps"), name)
 	})
@@ -390,7 +393,7 @@ func (e *e2e) nativeStopFile(t *testing.T) {
 func (e *e2e) heldOpen(t *testing.T, args ...string) (int, time.Duration) {
 	t.Helper()
 	r, w := openPipe(t)
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 	begun := time.Now()
 	out, code := e.run(t, r, args...)
 	t.Logf("%s", out)
@@ -405,7 +408,7 @@ func openPipe(t *testing.T) (*os.File, *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { r.Close() })
+	t.Cleanup(func() { _ = r.Close() })
 	return r, w
 }
 
@@ -444,14 +447,14 @@ func (e *e2e) dockerStopFile(t *testing.T) {
 	logs, signals := t.TempDir(), t.TempDir()
 	stop := filepath.Join(signals, "stop")
 	r, w := openPipe(t)
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 	done := make(chan int, 1)
 	go func() {
 		_, code := e.run(t, r, "run", e.site, "--runtime", "docker", "--stop-file", stop, "--log-dir", logs)
 		done <- code
 	}()
 	waitFor(t, 120*time.Second, "the run to restore", func() bool { return event(t, logs, "restored", nil) != nil })
-	os.WriteFile(stop, nil, 0o644)
+	must(t, os.WriteFile(stop, nil, 0o644))
 	select {
 	case code := <-done:
 		if code != 143 {
@@ -480,13 +483,15 @@ func (e *e2e) mcp(t *testing.T) {
 		t.Helper()
 		id++
 		req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-		in.Write(append(req, '\n'))
+		mustWrite(t, in, append(req, '\n'))
 		line, err := out.ReadBytes('\n')
 		if err != nil {
 			t.Fatalf("%s: %v", method, err)
 		}
 		var reply map[string]any
-		json.Unmarshal(line, &reply)
+		if err := json.Unmarshal(line, &reply); err != nil {
+			t.Fatalf("%s: %q", method, line)
+		}
 		return reply
 	}
 	text := func(reply map[string]any) string {
@@ -498,8 +503,10 @@ func (e *e2e) mcp(t *testing.T) {
 		return fmt.Sprint(content[0].(map[string]any)["text"])
 	}
 	call("initialize", map[string]any{"protocolVersion": "2025-06-18"})
-	got := text(call("tools/call", map[string]any{"name": "run_command",
-		"arguments": map[string]any{"command": stubborn(4191), "timeout_seconds": 3}}))
+	got := text(call("tools/call", map[string]any{
+		"name":      "run_command",
+		"arguments": map[string]any{"command": stubborn(4191), "timeout_seconds": 3},
+	}))
 	if !strings.Contains(got, "timed out; everything it started was killed") {
 		t.Errorf("run_command out of time: %q", got)
 	}
@@ -507,7 +514,7 @@ func (e *e2e) mcp(t *testing.T) {
 	if !strings.HasPrefix(got, "0\n[exit 0]") {
 		t.Errorf("left running after the timeout: %q", got)
 	}
-	in.Close()
+	_ = in.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("mcp: %v", err)
 	}
@@ -526,7 +533,8 @@ func (e *e2e) bundle(t *testing.T) {
 		c := exec.Command(b, append([]string{"--workspace", ws, "--cmd", cmd, "--log-dir", logs}, extra...)...)
 		out, err := c.CombinedOutput()
 		code := 0
-		if x, ok := err.(*exec.ExitError); ok {
+		x := &exec.ExitError{}
+		if errors.As(err, &x) {
 			code = x.ExitCode()
 		}
 		return string(out), code, ws, logs

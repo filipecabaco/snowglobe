@@ -46,7 +46,7 @@ func TestABuildBecomesATemplateWithItsLog(t *testing.T) {
 	if len(ts) != 1 || ts[0].Name != "app" || ts[0].Site != b.Site {
 		t.Errorf("its template: %+v", ts)
 	}
-	defer d.c.RemoveTemplate("app")
+	defer func() { _ = d.c.RemoveTemplate("app") }()
 	log, err := d.c.BuildLog(b.ID, 0)
 	if err != nil || !strings.Contains(log, "snowglobe build "+dir+" --out "+b.Site+" --sandbox --builder docker --network fetch --memory 256") || !strings.Contains(log, "==> done") {
 		t.Errorf("log: %q %v", log, err)
@@ -61,7 +61,7 @@ func TestABuildBecomesATemplateWithItsLog(t *testing.T) {
 	if err := d.c.RemoveBuild(b.ID); statusOf(err) != 409 {
 		t.Errorf("removed under its template: %v", err)
 	}
-	d.c.RemoveTemplate("app")
+	_ = d.c.RemoveTemplate("app")
 	if err := d.c.RemoveBuild(b.ID); err != nil {
 		t.Error(err)
 	}
@@ -145,14 +145,16 @@ func TestABuildIsCancelledAndOthersWaitTheirTurn(t *testing.T) {
 	if b := waitBuild(t, d, next.ID); b.Status != "done" || time.Since(begun) > 20*time.Second {
 		t.Errorf("the next, once the slot was free: %+v", b)
 	}
-	d.c.RemoveTemplate("next")
+	_ = d.c.RemoveTemplate("next")
 }
 
 func TestBuildRequestsThatCantBeBuiltAreRefused(t *testing.T) {
 	d := buildDaemon(t, true)
 	defer d.stop(t)
 	file := filepath.Join(t.TempDir(), "f")
-	os.WriteFile(file, nil, 0o644)
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for name, req := range map[string]BuildRequest{
 		"nothing":       {},
 		"both":          {Source: "alpine", Dockerfile: "FROM alpine"},
@@ -166,8 +168,10 @@ func TestBuildRequestsThatCantBeBuiltAreRefused(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "taken"})
-	defer d.c.RemoveTemplate("taken")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "taken"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("taken") }()
 	if _, err := d.c.StartBuild(BuildRequest{Name: "taken", Source: "alpine"}); statusOf(err) != 409 {
 		t.Errorf("a template's name: %v", err)
 	}
@@ -190,7 +194,7 @@ func TestABuildRunningWhenTheDaemonStoppedIsInterrupted(t *testing.T) {
 	d.stop(t)
 	d = startDaemon(t, dir, o)
 	defer d.stop(t)
-	defer d.c.RemoveBuild(slow.ID)
+	defer func() { _ = d.c.RemoveBuild(slow.ID) }()
 	if b, _ := d.c.Build(done.ID); b == nil || b.Status != "done" {
 		t.Errorf("a finished build, after a restart: %+v", b)
 	}
@@ -237,7 +241,7 @@ func TestABuildWithMemoryLimitsSaysSo(t *testing.T) {
 		t.Errorf("as started: %+v", b)
 	}
 	b = waitBuild(t, d, b.ID)
-	defer d.c.RemoveTemplate("limited")
+	defer func() { _ = d.c.RemoveTemplate("limited") }()
 	log, err := d.c.BuildLog(b.ID, 0)
 	if err != nil || !strings.Contains(log, " --sandbox --builder docker --memory-limits") {
 		t.Errorf("log: %q %v", log, err)

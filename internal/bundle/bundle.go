@@ -106,12 +106,12 @@ func Write(site, runtime, out string) (Stats, error) {
 	tmp := f.Name()
 	defer os.Remove(tmp)
 	if err := f.Chmod(0o755); err != nil {
-		f.Close()
+		_ = f.Close()
 		return s, err
 	}
 	w := bufio.NewWriterSize(f, 1<<20)
 	if _, err := w.Write(exe); err != nil {
-		f.Close()
+		_ = f.Close()
 		return s, err
 	}
 	at := int64(len(exe))
@@ -119,13 +119,13 @@ func Write(site, runtime, out string) (Stats, error) {
 	for _, fl := range files {
 		in, err := os.Open(fl.path)
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return s, err
 		}
 		n, err := io.Copy(w, in)
-		in.Close()
+		_ = in.Close()
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return s, err
 		}
 		idx[fl.name] = [2]int64{at, n}
@@ -133,16 +133,17 @@ func Write(site, runtime, out string) (Stats, error) {
 	}
 	js, err := json.Marshal(idx)
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return s, err
 	}
-	w.Write(js)
+	// A bufio.Writer keeps its first error: Flush below returns any of these
+	_, _ = w.Write(js)
 	for _, n := range []int64{int64(len(exe)), at, int64(len(js))} {
-		binary.Write(w, binary.LittleEndian, uint64(n))
+		_ = binary.Write(w, binary.LittleEndian, uint64(n)) //nolint:gosec // lengths and offsets: never negative
 	}
-	w.WriteString(Magic)
+	_, _ = w.WriteString(Magic)
 	if err := w.Flush(); err != nil {
-		f.Close()
+		_ = f.Close()
 		return s, err
 	}
 	if err := f.Close(); err != nil {
@@ -173,7 +174,7 @@ func index(data []byte) (int, map[string][2]int64, bool) {
 	exe := binary.LittleEndian.Uint64(t[0:])
 	at := binary.LittleEndian.Uint64(t[8:])
 	n := binary.LittleEndian.Uint64(t[16:])
-	end := uint64(len(data) - trailer)
+	end := uint64(len(data) - trailer)      //nolint:gosec // len(data) >= trailer, checked above
 	if at > end || n > end-at || exe > at { // not at+n: it can wrap round
 		return 0, nil, false
 	}
@@ -181,7 +182,7 @@ func index(data []byte) (int, map[string][2]int64, bool) {
 	if json.Unmarshal(data[at:at+n], &files) != nil {
 		return 0, nil, false
 	}
-	return int(exe), files, true
+	return int(exe), files, true //nolint:gosec // exe <= at <= end, which came from an int
 }
 
 func stringsIn(v any, out map[string]bool) {

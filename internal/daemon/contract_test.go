@@ -39,9 +39,9 @@ func templateNamed(t *testing.T, d *daemonUnderTest, name string) Template {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tpl := range ts {
-		if tpl.Name == name {
-			return tpl
+	for i := range ts {
+		if ts[i].Name == name {
+			return ts[i]
 		}
 	}
 	t.Fatalf("no template %s", name)
@@ -57,9 +57,11 @@ func TestAJobCarriesItsWorkdirLimitsAndLabelsToItsFork(t *testing.T) {
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "exclave-jq"}); err != nil {
 		t.Fatal(err)
 	}
-	req := control.JobRequest{Cmd: "oom", Workdir: "/workspace", Files: map[string][]byte{"assigns.json": []byte("{}")},
+	req := control.JobRequest{
+		Cmd: "oom", Workdir: "/workspace", Files: map[string][]byte{"assigns.json": []byte("{}")},
 		MemoryLimitMB: 64, CPUsLimit: 0.5, PidsLimit: 16, DiskLimitMB: 32, MaxRSSMB: 256, CPUTimeS: 5, OutputLimit: 4096,
-		CopyLimitMB: 8, Egress: "https", ReadOnlyIn: true, Labels: map[string]string{"exclave.team": "t1", "exclave.execution": "e1"}}
+		CopyLimitMB: 8, Egress: "https", ReadOnlyIn: true, Labels: map[string]string{"exclave.team": "t1", "exclave.execution": "e1"},
+	}
 	res, err := d.c.TemplateJob("exclave-jq", req)
 	if err != nil {
 		t.Fatal(err)
@@ -68,9 +70,11 @@ func TestAJobCarriesItsWorkdirLimitsAndLabelsToItsFork(t *testing.T) {
 		t.Errorf("result: %+v", res)
 	}
 	got := lastAsked(t, d, "exclave-jq", "job")
-	want := map[string]any{"mode": "job", "cmd": "oom", "workdir": "/workspace", "memory_limit_mb": 64.0, "cpus_limit": 0.5,
+	want := map[string]any{
+		"mode": "job", "cmd": "oom", "workdir": "/workspace", "memory_limit_mb": 64.0, "cpus_limit": 0.5,
 		"pids_limit": 16.0, "disk_limit_mb": 32.0, "max_rss_mb": 256.0, "cpu_time_s": 5.0, "output_limit": 4096.0,
-		"copy_limit_mb": 8.0, "egress": "https", "read_only_in": true}
+		"copy_limit_mb": 8.0, "egress": "https", "read_only_in": true,
+	}
 	for k, v := range want {
 		if fmt.Sprint(got[k]) != fmt.Sprint(v) {
 			t.Errorf("%s: %v, want %v", k, got[k], v)
@@ -107,7 +111,7 @@ func TestAJobThatCantRunIsAnsweredWithItsError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	body := `{"cmd":"unenforceable","memory_limit_mb":64}`
 	fmt.Fprintf(conn, "POST /v1/templates/t/jobs HTTP/1.1\r\nHost: d\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
@@ -115,8 +119,8 @@ func TestAJobThatCantRunIsAnsweredWithItsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	var res control.JobResult
-	json.NewDecoder(resp.Body).Decode(&res)
-	if resp.StatusCode != 200 || !strings.Contains(res.Error, "memory_limit_mb") || res.Status != nil {
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(res.Error, "memory_limit_mb") || res.Status != nil {
 		t.Errorf("%d %+v", resp.StatusCode, res)
 	}
 	// The Go client still has it as its error
@@ -150,7 +154,7 @@ func TestAJobEndsWhenItsClientDisconnects(t *testing.T) {
 	waitFor(t, func() bool { _, err := os.Stat(server + ".job"); return err == nil })
 	time.Sleep(200 * time.Millisecond)
 	begun := time.Now()
-	conn.Close()
+	_ = conn.Close()
 	waitFor(t, func() bool { _, err := os.Stat(server + ".cancelled"); return err == nil })
 	if waited := time.Since(begun); waited > 3*time.Second {
 		t.Errorf("noticed after %s", waited)
@@ -215,7 +219,9 @@ func TestAMachinesEgressNeedsANetwork(t *testing.T) {
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
 	site := fakeSite(t)
-	os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"network":"none"}`), 0o644)
+	if err := os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"network":"none"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.c.AddTemplate(AddTemplate{Site: site, Name: "offline"}); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +240,9 @@ func TestTemplatesAndSnapshotsHaveSizesAndLabels(t *testing.T) {
 	d := startDaemon(t, dir, Options{})
 	defer d.stop(t)
 	site := fakeSite(t)
-	os.WriteFile(filepath.Join(site, "system", "filesystem", "blob"), make([]byte, 10000), 0o644)
+	if err := os.WriteFile(filepath.Join(site, "system", "filesystem", "blob"), make([]byte, 10000), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.c.AddTemplate(AddTemplate{Site: site, Name: "exclave-jq", Labels: map[string]string{"exclave.toolkit": "jq"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -266,13 +274,13 @@ func TestTemplatesAndSnapshotsHaveSizesAndLabels(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n", path)
 		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 			t.Fatal(err)
 		}

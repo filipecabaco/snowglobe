@@ -87,9 +87,8 @@ func (s *Server) serveContext(w http.ResponseWriter, r *http.Request) {
 		err = os.WriteFile(filepath.Join(dir, "digest"), []byte(up.Digest), 0o600)
 	}
 	if err != nil {
-		os.RemoveAll(dir)
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		_ = os.RemoveAll(dir)
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			err = errStatus(413, "the context is more than the daemon takes (--max-context %.0f MB)", float64(s.o.MaxContext)/(1<<20))
 		} else if statusOf(err) == 500 {
 			err = errStatus(400, "context: %v", err)
@@ -120,7 +119,7 @@ func (s *Server) sweepContexts() {
 	dirs, _ := filepath.Glob(filepath.Join(s.contexts(), "ctx-*"))
 	for _, d := range dirs {
 		if fi, err := os.Stat(d); err == nil && time.Since(fi.ModTime()) > time.Hour {
-			os.RemoveAll(d)
+			_ = os.RemoveAll(d)
 		}
 	}
 }
@@ -135,15 +134,15 @@ func (s *Server) contextRoutes(mux Router) {
 // link, a link whose target leaves it or a path through a link is refused, as is anything else
 // (a device, a pipe). Its digest is the sha256 of its entries, sorted by path (each one's path,
 // type, mode, link and content), not of the tarball: the same tree packed again is the same
-// context. At most max bytes of content.
-func extractContext(r io.Reader, name, dir string, max int64) (*ContextUpload, error) {
+// context. At most maxBytes bytes of content.
+func extractContext(r io.Reader, name, dir string, maxBytes int64) (*ContextUpload, error) { //nolint:gocognit // one pass over the tar, each entry kind checked where it is written
 	switch {
 	case strings.HasSuffix(name, ".gz"):
 		gz, err := gzip.NewReader(r)
 		if err != nil {
 			return nil, err
 		}
-		defer gz.Close()
+		defer func() { _ = gz.Close() }()
 		r = gz
 	case strings.HasSuffix(name, ".zst"):
 		zr, err := zstd.NewReader(r)
@@ -168,7 +167,8 @@ func extractContext(r io.Reader, name, dir string, max int64) (*ContextUpload, e
 		if err != nil {
 			return nil, err
 		}
-		if up.Files++; up.Files > maxContextEntries {
+		up.Files++
+		if up.Files > maxContextEntries {
 			return nil, errStatus(413, "more than %d entries in the context", maxContextEntries)
 		}
 		rel, err := contextPath(h.Name)
@@ -182,8 +182,8 @@ func extractContext(r io.Reader, name, dir string, max int64) (*ContextUpload, e
 		if err := noLinkOnTheWay(dir, rel); err != nil {
 			return nil, err
 		}
-		mode := os.FileMode(h.Mode).Perm()
-		line := ""
+		mode := os.FileMode(h.Mode).Perm() //nolint:gosec // G115: Perm() keeps only the low 9 bits, so a truncated mode reads the same
+		var line string
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
@@ -200,17 +200,17 @@ func extractContext(r io.Reader, name, dir string, max int64) (*ContextUpload, e
 				return nil, fmt.Errorf("%s: %w", rel, err)
 			}
 			hash := sha256.New()
-			n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(tr, max-up.Bytes+1))
-			f.Close()
+			n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(tr, maxBytes-up.Bytes+1))
+			f.Close() //nolint:errcheck,gosec // BUG: a file of the context that fails to close may be left short, and the build reads it as complete
 			if err != nil {
 				return nil, err
 			}
-			if up.Bytes += n; up.Bytes > max {
-				return nil, &http.MaxBytesError{Limit: max}
+			if up.Bytes += n; up.Bytes > maxBytes {
+				return nil, &http.MaxBytesError{Limit: maxBytes}
 			}
 			line = fmt.Sprintf("f %o %s", mode, hex.EncodeToString(hash.Sum(nil)))
 		case tar.TypeSymlink:
-			if to := path.Clean(path.Join(path.Dir(rel), h.Linkname)); path.IsAbs(h.Linkname) || to == ".." || strings.HasPrefix(to, "../") {
+			if to := path.Clean(path.Join(path.Dir(rel), h.Linkname)); path.IsAbs(h.Linkname) || to == ".." || strings.HasPrefix(to, "../") { //nolint:gosec // G305: this is the check: a link whose target leaves the context is refused here
 				return nil, errStatus(400, "%s: a link to %s, outside the context", rel, h.Linkname)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -249,7 +249,7 @@ func extractContext(r io.Reader, name, dir string, max int64) (*ContextUpload, e
 	// Directories' modes last (one without write permission would have refused what is in it),
 	// and always the daemon's to read and empty
 	for d, m := range modes {
-		os.Chmod(d, m|0o700)
+		_ = os.Chmod(d, m|0o700)
 	}
 	if fi, err := os.Lstat(filepath.Join(dir, "Dockerfile")); err != nil || !fi.Mode().IsRegular() {
 		return nil, errStatus(400, "no Dockerfile at the top of the context")

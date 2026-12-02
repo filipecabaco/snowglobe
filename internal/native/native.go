@@ -11,6 +11,7 @@ package native
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -100,11 +101,11 @@ func Release(version, goos, goarch string) (string, error) {
 		return dest, nil
 	}
 	url := Releases + "/" + version + "/" + name + ".tar.gz"
-	resp, err := http.Get(url)
+	resp, err := get(url)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("%s: %s", url, resp.Status)
 	}
@@ -113,11 +114,11 @@ func Release(version, goos, goarch string) (string, error) {
 
 // Download fetches url to dest (atomically).
 func Download(url, dest string) error {
-	resp, err := http.Get(url)
+	resp, err := get(url)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: %s", url, resp.Status)
 	}
@@ -125,6 +126,15 @@ func Download(url, dest string) error {
 		return err
 	}
 	return writeAtomically(dest, 0o644, resp.Body)
+}
+
+// get is http.Get: a GET with the default client, which nothing cancels.
+func get(url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	return http.DefaultClient.Do(req)
 }
 
 // writeAtomically writes r to dest through a temporary file of its own, so another process
@@ -146,7 +156,7 @@ func writeAtomically(dest string, mode os.FileMode, r io.Reader) error {
 		err = os.Rename(f.Name(), dest)
 	}
 	if err != nil {
-		os.Remove(f.Name())
+		_ = os.Remove(f.Name())
 	}
 	return err
 }
@@ -193,5 +203,5 @@ func HardwareHere(version string) bool {
 	if err != nil {
 		return false
 	}
-	return exec.Command(vm, "hw-check").Run() == nil
+	return exec.CommandContext(context.Background(), vm, "hw-check").Run() == nil
 }

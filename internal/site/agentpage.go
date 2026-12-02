@@ -167,6 +167,8 @@ var (
 // Run it last, once the pages are final (after pool, the blob store's address and pwa): each
 // site's blob location is read from its page. Every site is checked before anything is written,
 // so a refusal leaves root as it was. It returns the runtimes.
+//
+//nolint:gocognit,gocyclo // Find, check, then write, in that order: kept as one sequence so nothing is written before every site is checked.
 func WriteAgentPage(root string) ([]Runtime, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -243,8 +245,8 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 				return nil, fmt.Errorf("%s: an agent name must be lowercase letters, digits, . _ or -", dir)
 			}
 		}
-		for _, other := range all {
-			if other.Name == name {
+		for i := range all {
+			if all[i].Name == name {
 				return nil, fmt.Errorf("%s: another site of the agent page is already called %q", dir, name)
 			}
 		}
@@ -283,12 +285,12 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 		if run.Kernel == "none" {
 			userState = "system/user.bin"
 		}
-		all = append(all, found{Runtime: Runtime{
+		all = append(all, found{
 			UserState: userState, UserSavedAtMs: run.SavedAtMs,
 			Name: name, Title: run.Title, Purpose: run.Agent.Purpose, Sample: run.Agent.Sample, Watch: run.Agent.Watch,
 			Base: "../" + e.Name() + "/", BaseURL: string(m[1]), BuildID: buildID, MemoryMB: run.MemoryMB, CPUs: run.CPUs, Network: run.Network, JIT: run.JIT == nil || *run.JIT,
-			FreePageReporting: run.FreePages,
-		}, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo})
+			FreePageReporting: run.FreePages, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
+		})
 	}
 	if len(all) == 0 {
 		return nil, nil
@@ -297,7 +299,8 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 
 	// One machine per source; every site, kept or not, links to its source's machine
 	keep := map[string]string{} // source: the site that is its machine
-	for _, s := range all {
+	for i := range all {
+		s := &all[i]
 		if s.source == "" {
 			continue
 		}
@@ -307,19 +310,21 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 	}
 	var sites []found
 	machineOf := map[string]string{} // site: the machine its "For agents" link goes to
-	for _, s := range all {
+	for i := range all {
+		s := &all[i]
 		machineOf[s.Name] = s.Name
 		if k, ok := keep[s.source]; ok && k != s.Name {
 			machineOf[s.Name] = k
 			continue
 		}
-		sites = append(sites, s)
+		sites = append(sites, *s)
 	}
 
 	var man Manifest
 	sharing := map[string]int{} // origin: how many sites share their tools with it
 	names := map[string]bool{}
-	for _, s := range sites {
+	for i := range sites {
+		s := &sites[i]
 		man.Runtimes = append(man.Runtimes, s.Runtime)
 		names[s.Name] = true
 		seen := map[string]bool{}
@@ -331,7 +336,8 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 		}
 	}
 	// armless from the first machine that has each file
-	for _, s := range sites {
+	for i := range sites {
+		s := &sites[i]
 		if man.Armless.JS == "" {
 			man.Armless.JS = s.Base + "armless/armless.js"
 			man.Xterm = s.Base + "xterm/"
@@ -387,7 +393,8 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 			return nil, err
 		}
 	}
-	for _, s := range all {
+	for i := range all {
+		s := &all[i]
 		if machineOf[s.Name] != s.Name {
 			// Another site of the same source is the machine: its link goes there
 			if err := linkTo(s.dir, machineOf[s.Name]); err != nil {
@@ -429,7 +436,7 @@ func linkTo(dir, machine string) error {
 	}
 	link := fmt.Sprintf(`id="agent-link" href="../%s/?runtime=%s"`, AgentDir, html.EscapeString(url.QueryEscape(machine)))
 	if linked := agentLink.ReplaceAllLiteral(page, []byte(link)); !bytes.Equal(linked, page) {
-		return os.WriteFile(index, linked, 0o644)
+		return os.WriteFile(index, linked, 0o644) //nolint:gosec // index is a built site's own page, under the root it was given.
 	}
 	return nil
 }

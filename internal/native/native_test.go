@@ -1,9 +1,6 @@
 package native
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,16 +48,9 @@ func TestToolsImageIsTheLinuxFallback(t *testing.T) {
 }
 
 func TestExtract(t *testing.T) {
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	body := []byte("#!vm")
-	tw.WriteHeader(&tar.Header{Name: "x/snowglobe-vm", Mode: 0o755, Size: int64(len(body))})
-	tw.Write(body)
-	tw.Close()
-	gz.Close()
+	buf := tarGz(t, "x/snowglobe-vm", 0o755, []byte("#!vm"))
 	dest := filepath.Join(t.TempDir(), "rt", "snowglobe-vm")
-	if err := Extract(&buf, "x/snowglobe-vm", dest); err != nil {
+	if err := Extract(buf, "x/snowglobe-vm", dest); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(dest); string(got) != "#!vm" {

@@ -10,7 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // only for the key identifier (RFC 5280 4.2.1.2), not for a signature
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -46,7 +46,7 @@ func New() (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyID := sha1.Sum(caPub)
+	keyID := sha1.Sum(caPub) //nolint:gosec // RFC 5280 4.2.1.2 key identifier, not a signature
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
 		return nil, err

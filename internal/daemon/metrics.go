@@ -125,7 +125,9 @@ func (s *Server) sample() Sample {
 		Templates: st.Templates, TemplatesAwake: st.TemplatesAwake, Machines: st.Machines,
 		Services: st.Services, Snapshots: st.Snapshots, Builds: s.buildsRunning(),
 	}
-	for _, svc := range s.Services() {
+	services := s.Services()
+	for i := range services {
+		svc := &services[i]
 		sm.Replicas += len(svc.Replicas)
 	}
 	m := s.meter
@@ -163,9 +165,10 @@ func (s *Server) Metrics(since time.Time) Metrics {
 	defer m.mu.Unlock()
 	out := Metrics{EveryMs: s.metricsEvery.Milliseconds(), Totals: m.totals, Samples: []Sample{}}
 	// To the millisecond, as the API has it
-	for _, sm := range m.samples {
+	for i := range m.samples {
+		sm := &m.samples[i]
 		if since.IsZero() || sm.Time.UnixMilli() > since.UnixMilli() {
-			out.Samples = append(out.Samples, sm)
+			out.Samples = append(out.Samples, *sm)
 		}
 	}
 	return out
@@ -190,7 +193,9 @@ func (s *Server) servePrometheus(w http.ResponseWriter, r *http.Request) {
 	st := s.Stats()
 	m := s.Metrics(time.Now())
 	replicas := 0
-	for _, svc := range s.Services() {
+	services := s.Services()
+	for i := range services {
+		svc := &services[i]
 		replicas += len(svc.Replicas)
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")

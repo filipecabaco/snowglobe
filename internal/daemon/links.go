@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -229,7 +231,9 @@ func (s *Server) target(l *Link) (*Machine, func(), error) {
 		// One of its machines (of the link's instance, when it has one): the least busy
 		var picked *Machine
 		least := -1
-		for _, m := range s.Machines(nil) {
+		machineList := s.Machines(nil)
+		for j := range machineList {
+			m := &machineList[j]
 			if m.Template != l.To || l.Instance != "" && m.Labels[InstanceLabel] != l.Instance {
 				continue
 			}
@@ -240,7 +244,7 @@ func (s *Server) target(l *Link) (*Machine, func(), error) {
 			}
 			s.svc.mu.Unlock()
 			if least < 0 || busy < least {
-				c := m
+				c := *m
 				picked, least = &c, busy
 			}
 		}
@@ -267,12 +271,12 @@ func (s *Server) listenLink(l *Link, m *Machine) (*linkSock, error) {
 	}
 	sum := sha256.Sum256([]byte(l.Name + "\x00" + m.Name))
 	path := filepath.Join(t.SocketDir, "l-"+hex.EncodeToString(sum[:6])+".sock")
-	os.Remove(path)
-	ln, err := net.Listen("unix", path)
+	_ = os.Remove(path)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, err
 	}
-	os.Chmod(path, 0o600)
+	_ = os.Chmod(path, 0o600)
 	name := l.Name
 	go func() {
 		for {
@@ -289,13 +293,13 @@ func (s *Server) listenLink(l *Link, m *Machine) (*linkSock, error) {
 				}
 				s.mu.Unlock()
 				if !ok {
-					c.Close()
+					_ = c.Close()
 					return
 				}
 				to, done, err := s.target(&link)
 				if err != nil {
 					s.note("link.error", "link "+name, "%v", err)
-					c.Close()
+					_ = c.Close()
 					return
 				}
 				defer done()
@@ -342,13 +346,13 @@ func (s *Server) relinkMachines(which func(*Machine) bool) {
 		}
 		for name, ls := range mine {
 			if l, ok := s.st.Links[name]; !ok || !takes(l, m) {
-				ls.ln.Close()
-				os.Remove(ls.path)
+				_ = ls.ln.Close()
+				_ = os.Remove(ls.path)
 				delete(mine, name)
 			}
 		}
 		sort.Slice(links, func(i, j int) bool {
-			return links[i].Host+fmt.Sprint(links[i].Port) < links[j].Host+fmt.Sprint(links[j].Port)
+			return links[i].Host+strconv.Itoa(links[i].Port) < links[j].Host+strconv.Itoa(links[j].Port)
 		})
 		// A machine taking no link isn't told it has none, unless it had some
 		if len(links) > 0 || s.linked[m.Name] {
@@ -374,13 +378,13 @@ func (s *Server) unlinkMachine(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, ls := range s.linkSocks[name] {
-		ls.ln.Close()
-		os.Remove(ls.path)
+		_ = ls.ln.Close()
+		_ = os.Remove(ls.path)
 	}
 	delete(s.linkSocks, name)
 	delete(s.linked, name)
 	if c := s.linkers[name]; c != nil {
-		c.Close()
+		_ = c.Close()
 		delete(s.linkers, name)
 	}
 }
@@ -412,7 +416,7 @@ func (s *Server) dropLinks(kind, name string) {
 	}
 	s.mu.Unlock()
 	for _, n := range gone {
-		s.RemoveLink(n)
+		_ = s.RemoveLink(n)
 	}
 }
 
@@ -454,11 +458,11 @@ func (s *Server) linkRoutes(mux Router) {
 			reply(w, nil, err)
 			return
 		}
-		v, err := s.AddLink(req)
+		v, err := s.AddLink(req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("DELETE /v1/links/{name}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveLink(r.PathValue("name")))
+		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveLink(r.PathValue("name"))) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 	})
 }
 

@@ -40,10 +40,10 @@ func runUI(args []string) error {
 	default:
 		return errors.New("no snowglobe daemon is running: start one with `snowglobe daemon --detach`, or run `snowglobe ui --start-daemon` (or point SNOWGLOBE_DAEMON at one)")
 	}
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
 	if err != nil {
 		// Taken: any free port
-		if l, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+		if l, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
 			return err
 		}
 	}
@@ -58,7 +58,7 @@ func runUI(args []string) error {
 	defer stop()
 	go func() {
 		<-ctx.Done()
-		srv.Close()
+		_ = srv.Close()
 	}()
 	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -70,9 +70,9 @@ func openBrowser(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.CommandContext(context.Background(), "open", url)
 	default:
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.CommandContext(context.Background(), "xdg-open", url)
 	}
-	cmd.Start()
+	_ = cmd.Start() // best effort: the link is printed too
 }

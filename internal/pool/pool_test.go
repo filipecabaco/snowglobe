@@ -10,11 +10,19 @@ import (
 func site(t *testing.T, root, name string, blobs ...string) {
 	t.Helper()
 	dir := filepath.Join(root, name)
-	os.MkdirAll(filepath.Join(dir, "system", "filesystem"), 0o755)
-	os.WriteFile(filepath.Join(dir, marker), nil, 0o644)
-	os.WriteFile(filepath.Join(dir, "index.html"), []byte(`baseurl: "system/filesystem/",`), 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "system", "filesystem"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, marker), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(`baseurl: "system/filesystem/",`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, b := range blobs {
-		os.WriteFile(filepath.Join(dir, "system", "filesystem", b), []byte(b), 0o644)
+		if err := os.WriteFile(filepath.Join(dir, "system", "filesystem", b), []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -22,7 +30,9 @@ func TestRun(t *testing.T) {
 	root := t.TempDir()
 	site(t, root, "a", "kernel", "python")
 	site(t, root, "b", "kernel", "elixir")
-	os.MkdirAll(filepath.Join(root, "not-a-site"), 0o755)
+	if err := os.MkdirAll(filepath.Join(root, "not-a-site"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	stats, err := Run(root)
 	if err != nil {

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -43,7 +44,7 @@ func (s *Server) openLinker(name, sock string) {
 	_, alive := s.st.Machines[name]
 	if open || !alive {
 		s.mu.Unlock()
-		c.Close()
+		_ = c.Close()
 		return
 	}
 	s.linkers[name] = c
@@ -67,15 +68,15 @@ type heldConns struct {
 	conns map[uint64]*net.UnixConn
 }
 
-// hold keeps c, the copy of connection id, until release(id), or for at most max.
-func (h *heldConns) hold(id uint64, c *net.UnixConn, max time.Duration) {
+// hold keeps c, the copy of connection id, until release(id), or for at most maxHold.
+func (h *heldConns) hold(id uint64, c *net.UnixConn, maxHold time.Duration) {
 	h.mu.Lock()
 	if h.conns == nil {
 		h.conns = map[uint64]*net.UnixConn{}
 	}
 	h.conns[id] = c
 	h.mu.Unlock()
-	time.AfterFunc(max, func() { h.release(id) })
+	time.AfterFunc(maxHold, func() { h.release(id) })
 }
 
 // release closes the copy of connection id, if it is still kept.
@@ -85,7 +86,7 @@ func (h *heldConns) release(id uint64) {
 	delete(h.conns, id)
 	h.mu.Unlock()
 	if c != nil {
-		c.Close()
+		_ = c.Close()
 	}
 }
 
@@ -96,7 +97,7 @@ func (h *heldConns) closeAll() {
 	h.conns = nil
 	h.mu.Unlock()
 	for _, c := range cs {
-		c.Close()
+		_ = c.Close()
 	}
 }
 
@@ -116,7 +117,7 @@ func (s *Server) serveLinker(name string, c *net.UnixConn, r *bufio.Reader) {
 			delete(s.linkers, name)
 		}
 		s.mu.Unlock()
-		c.Close()
+		_ = c.Close()
 	}()
 	for {
 		line, err := r.ReadBytes('\n')
@@ -149,7 +150,7 @@ func (s *Server) serveLinker(name string, c *net.UnixConn, r *bufio.Reader) {
 			continue
 		}
 		if err := sendConn(c, data, conn); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return
 		}
 		held.hold(*req.Open, conn, linkHoldMax)
@@ -169,7 +170,7 @@ func (s *Server) dialLink(name, url string) (*net.UnixConn, error) {
 	if !mine {
 		return nil, fmt.Errorf("no link of its at %s", url)
 	}
-	conn, err := net.DialTimeout("unix", path, 5*time.Second)
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(context.Background(), "unix", path)
 	if err != nil {
 		return nil, fmt.Errorf("its link at %s: %w", url, err)
 	}
@@ -182,7 +183,7 @@ func sendConn(c *net.UnixConn, data []byte, conn *net.UnixConn) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	n, _, err := c.WriteMsgUnix(data, syscall.UnixRights(int(f.Fd())), nil)
 	if err == nil && n < len(data) {
 		// The rest (an answer is far smaller than a socket's buffer)

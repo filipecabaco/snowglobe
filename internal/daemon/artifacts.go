@@ -123,7 +123,7 @@ func (s *Server) packArtifact(b *Build) (*Artifact, error) {
 		return nil, err
 	}
 	if n > s.o.MaxArtifact {
-		os.Remove(out)
+		_ = os.Remove(out)
 		return nil, fmt.Errorf("the packed site is %.1f MB, more than the daemon keeps (--max-artifact %.1f MB)", float64(n)/(1<<20), float64(s.o.MaxArtifact)/(1<<20))
 	}
 	sum, err := fileSHA256(out)
@@ -138,7 +138,7 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -195,7 +195,7 @@ func (s *Server) evictArtifacts() {
 	s.builds.mu.Unlock()
 	for _, b := range gone {
 		// (A download under way reads on: the file goes once it is closed)
-		os.RemoveAll(b.dir)
+		_ = os.RemoveAll(b.dir)
 		s.note("build.evicted", "build "+b.ID, "%s: its artifact let go of, the cache being full (--cache-size)", b.Name)
 	}
 }
@@ -242,7 +242,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, errStatus(404, "build %s: its artifact is gone (the cache let go of it)", b.ID))
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		reply(w, nil, err)
@@ -279,7 +279,7 @@ func (p paced) Write(b []byte) (int, error) {
 	if d.After(p.end) {
 		d = p.end
 	}
-	p.rc.SetWriteDeadline(d)
+	_ = p.rc.SetWriteDeadline(d)
 	return p.ResponseWriter.Write(b)
 }
 
@@ -298,7 +298,7 @@ func (s *Server) gzArtifact(id string) (*Artifact, error) {
 	if err != nil {
 		return nil, errStatus(404, "build %s: its artifact is gone (the cache let go of it)", id)
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	zr, err := zstd.NewReader(in)
 	if err != nil {
 		return nil, err
@@ -319,7 +319,7 @@ func (s *Server) gzArtifact(id string) (*Artifact, error) {
 	if err == nil {
 		err = tmp.Close()
 	} else {
-		tmp.Close()
+		_ = tmp.Close()
 	}
 	if err != nil {
 		return nil, err

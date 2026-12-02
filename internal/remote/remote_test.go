@@ -12,7 +12,9 @@ import (
 func TestUnpackWarm(t *testing.T) {
 	index := []byte(`[["a.bin.zst",10,3],["b.bin.zst",4,2]]`)
 	var pack bytes.Buffer
-	binary.Write(&pack, binary.LittleEndian, uint32(len(index)))
+	if err := binary.Write(&pack, binary.LittleEndian, uint32(len(index))); err != nil {
+		t.Fatal(err)
+	}
 	pack.Write(index)
 	pack.WriteString("AAABB")
 
@@ -32,10 +34,16 @@ func TestExtractStaysInside(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for name, data := range map[string]string{"run.json": "{}", "../../escape": "no"} {
-		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg})
-		tw.Write([]byte(data))
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	tw.Close()
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	root := t.TempDir()
 	dir := filepath.Join(root, "site")

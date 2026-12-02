@@ -40,11 +40,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "snowglobe-vm:", err)
 		os.Exit(1)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	fmt.Println("restored fake in 0.1s (sandboxed: nothing)")
 	for {
 		if _, err := os.Stat(flag("stop-file")); err == nil {
-			os.Exit(143)
+			os.Exit(143) //nolint:gocritic // the fake snowglobe-vm only ends by exiting; its listener is held open until then
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -100,7 +100,7 @@ func TestSocketPath(t *testing.T) {
 		t.Error("the private directory was kept")
 	}
 	inside := filepath.Join(short, "sock")
-	os.WriteFile(inside, nil, 0o600)
+	must(t, os.WriteFile(inside, nil, 0o600))
 	removeSocket(inside, short)
 	if _, err := os.Stat(inside); err != nil {
 		t.Error("removed a socket inside the instance's directory")
@@ -129,7 +129,7 @@ func TestADetachedInstanceUnderALongCachePathStartsAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("its socket doesn't answer: %v", err)
 	}
-	c.Close()
+	_ = c.Close()
 	if err := Stop("long-path"); err != nil {
 		t.Fatal(err)
 	}

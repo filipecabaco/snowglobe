@@ -32,7 +32,9 @@ func sampleTar(t *testing.T) []byte {
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
-		tw.Write([]byte(body))
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	add(&tar.Header{Name: "etc/", Typeflag: tar.TypeDir, Mode: 0o755}, "")
 	add(&tar.Header{Name: "etc/hostname", Typeflag: tar.TypeReg, Mode: 0o644}, "")
@@ -42,7 +44,9 @@ func sampleTar(t *testing.T) []byte {
 	add(&tar.Header{Name: "boot/", Typeflag: tar.TypeDir, Mode: 0o755}, "")
 	add(&tar.Header{Name: "boot/vmlinuz", Typeflag: tar.TypeReg, Mode: 0o644}, "kernel")
 	add(&tar.Header{Name: long, Typeflag: tar.TypeReg, Mode: 0o644}, "deep")
-	tw.Close()
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return buf.Bytes()
 }
 
@@ -256,10 +260,14 @@ func bigTar(t *testing.T, big []byte) []byte {
 			t.Fatal(err)
 		}
 		if h.Typeflag == tar.TypeReg {
-			tw.Write(big)
+			if _, err := tw.Write(big); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	tw.Close()
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return buf.Bytes()
 }
 
@@ -283,7 +291,9 @@ func TestConvertChunks(t *testing.T) {
 	var doc struct {
 		FSRoot []any `json:"fsroot"`
 	}
-	json.Unmarshal(data, &doc)
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
 	dir := doc.FSRoot[0].([]any)[6].([]any)
 	bigNode, linkNode := dir[0].([]any), dir[1].([]any)
 	target, ok := bigNode[6].([]any)
@@ -302,7 +312,7 @@ func TestConvertChunks(t *testing.T) {
 	}
 	link, _ := json.Marshal(linkNode[6])
 	own, _ := json.Marshal(bigNode[6])
-	if string(link) != string(own) {
+	if !bytes.Equal(link, own) {
 		t.Error("the hard link should share big.bin's chunks")
 	}
 
@@ -334,7 +344,9 @@ func TestConvertChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(filepath.Join(out, "filesystem.json"))
-	json.Unmarshal(data, &doc)
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
 	if got := doc.FSRoot[0].([]any)[6].([]any)[0].([]any)[6]; got != blobName(string(big)) {
 		t.Errorf("with NoChunks, big.bin = %v", got)
 	}

@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -566,8 +568,8 @@ type stopped struct {
 // service's) or its record (a machine that ended). It is the children restarted, named.
 func (s *Server) restartChildren(sup Supervisor, which []int, failed int, replica string, gone *Machine) []string {
 	var done []stopped
-	for k := len(which) - 1; k >= 0; k-- {
-		i := which[k]
+	for _, i := range slices.Backward(which) {
+
 		c := sup.Children[i]
 		if i == failed {
 			done = append(done, s.stopChild(c, replica, gone))
@@ -576,9 +578,9 @@ func (s *Server) restartChildren(sup Supervisor, which []int, failed int, replic
 		}
 	}
 	var names []string
-	for k := len(done) - 1; k >= 0; k-- {
-		s.startChild(done[k])
-		names = append(names, done[k].c.Kind+" "+done[k].c.Name)
+	for _, d := range slices.Backward(done) {
+		s.startChild(d)
+		names = append(names, d.c.Kind+" "+d.c.Name)
 	}
 	return names
 }
@@ -614,12 +616,13 @@ func (s *Server) stopChild(c Child, replica string, gone *Machine) stopped {
 		// As many as are running start again; a replica that ended was one more
 		out.n = len(in)
 		there := false
-		for _, m := range rs {
+		for j := range rs {
+			m := &rs[j]
 			if replica != "" && m.Name != replica {
 				continue
 			}
 			there = true
-			s.stopReplica(cp, m, true)
+			s.stopReplica(cp, *m, true)
 		}
 		if replica != "" && !there {
 			out.n++
@@ -635,9 +638,9 @@ func (s *Server) stopChild(c Child, replica string, gone *Machine) stopped {
 		if !ok {
 			return out
 		}
-		for k := len(cp.Children) - 1; k >= 0; k-- {
-			if cp.Children[k].Restart != Temporary {
-				out.sub = append([]stopped{s.stopChild(cp.Children[k], "", nil)}, out.sub...)
+		for _, v := range slices.Backward(cp.Children) {
+			if v.Restart != Temporary {
+				out.sub = append([]stopped{s.stopChild(v, "", nil)}, out.sub...)
 			}
 		}
 	}
@@ -740,9 +743,7 @@ func (s *Server) SetHealth(kind, name string, h *Health, labels map[string]strin
 		if *l == nil {
 			*l = map[string]string{}
 		}
-		for k, v := range labels {
-			(*l)[k] = v
-		}
+		maps.Copy((*l), labels)
 	}
 	switch kind {
 	case KindService:

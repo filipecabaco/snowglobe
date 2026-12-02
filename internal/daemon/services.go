@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,8 +107,10 @@ type services struct {
 }
 
 func newServices() *services {
-	return &services{listeners: map[string][]net.Listener{}, activity: map[string]*activity{}, starting: map[string]*sync.Mutex{},
-		health: map[string]*replicaHealth{}, heals: map[string]*serviceHeal{}}
+	return &services{
+		listeners: map[string][]net.Listener{}, activity: map[string]*activity{}, starting: map[string]*sync.Mutex{},
+		health: map[string]*replicaHealth{}, heals: map[string]*serviceHeal{},
+	}
 }
 
 // touch records that machine did something (a connection opened (+1) or closed (-1), a job (0)).
@@ -244,7 +248,7 @@ func (s *Server) AddService(req Service) (*ServiceStatus, error) {
 	s.save()
 	s.mu.Unlock()
 	if err := s.topUp(svc.Name, svc.Min, false); err != nil {
-		s.RemoveService(svc.Name)
+		_ = s.RemoveService(svc.Name)
 		return nil, err
 	}
 	s.note("service.added", "service "+svc.Name, "on %s, %d to %d replicas of %s, idle %s, state %s%s", portList(svc.Ports), svc.Min, svc.Max,
@@ -257,12 +261,14 @@ func portList(ps []Port) string {
 		return "no ports"
 	}
 	out := ""
+	var outSb262 strings.Builder
 	for i, p := range ps {
 		if i > 0 {
-			out += ", "
+			outSb262.WriteString(", ")
 		}
-		out += p.String()
+		outSb262.WriteString(p.String())
 	}
+	out += outSb262.String()
 	return out
 }
 
@@ -278,10 +284,10 @@ func (s *Server) listenService(svc *Service) error {
 	s.svc.mu.Unlock()
 	var ls []net.Listener
 	for i, p := range svc.Ports {
-		l, err := net.Listen("tcp", net.JoinHostPort(p.IP, fmt.Sprint(p.Host)))
+		l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(p.IP, strconv.Itoa(p.Host)))
 		if err != nil {
 			for _, l := range ls {
-				l.Close()
+				_ = l.Close()
 			}
 			s.svc.mu.Lock()
 			delete(s.svc.listeners, svc.Name)
@@ -303,7 +309,7 @@ func (s *Server) closeListeners(name string) {
 	s.svc.mu.Lock()
 	defer s.svc.mu.Unlock()
 	for _, l := range s.svc.listeners[name] {
-		l.Close()
+		_ = l.Close()
 	}
 	delete(s.svc.listeners, name)
 }
@@ -318,7 +324,7 @@ func (s *Server) acceptService(name string, l net.Listener, guest int) {
 			m, err := s.pickReplica(name)
 			if err != nil {
 				s.note("service.error", "service "+name, "%v", err)
-				c.Close()
+				_ = c.Close()
 				return
 			}
 			defer s.touch(m.Name, -1)
@@ -354,9 +360,10 @@ func (s *Server) pickReplica(name string) (*Machine, error) {
 		defer s.svc.mu.Unlock()
 		// Neither one being stopped nor one out of service (it doesn't count towards Max either)
 		var rs []Machine
-		for _, m := range all {
+		for j := range all {
+			m := &all[j]
 			if a := s.svc.activity[m.Name]; (a == nil || !a.stopping) && !s.outLocked(m.Name) {
-				rs = append(rs, m)
+				rs = append(rs, *m)
 			}
 		}
 		if len(rs) == 0 {
@@ -433,14 +440,14 @@ func (s *Server) startLock(name string) *sync.Mutex {
 	return lock
 }
 
-// topUp starts replicas of a service until it has min in service, counting them under its start
+// topUp starts replicas of a service until it has want in service, counting them under its start
 // lock. noWait: a start that doesn't fit the memory budget is refused at once (the scaler's).
-func (s *Server) topUp(name string, min int, noWait bool) error {
+func (s *Server) topUp(name string, want int, noWait bool) error {
 	lock := s.startLock(name)
 	lock.Lock()
 	defer lock.Unlock()
 	in, _ := s.inService(s.replicas(name))
-	for running := len(in); running < min; running++ {
+	for running := len(in); running < want; running++ {
 		if _, err := s.startReplica(name, noWait); err != nil {
 			return err
 		}
@@ -497,7 +504,7 @@ func (s *Server) startReplica(name string, noWait bool) (*Machine, error) {
 
 // ServiceJob runs a job on one of a service's replicas (starting one if it is at zero).
 func (s *Server) ServiceJob(ctx context.Context, name string, req control.JobRequest) (*control.JobResult, error) {
-	m, err := s.pickReplica(name)
+	m, err := s.pickReplica(name) //nolint:contextcheck // a replica started for this job stays up for the service when the job is done
 	if err != nil {
 		return nil, err
 	}
@@ -514,18 +521,21 @@ func (s *Server) scale() {
 		svcs = append(svcs, *svc)
 	}
 	s.mu.Unlock()
-	for _, svc := range svcs {
+	for i := range svcs {
+		svc := &svcs[i]
 		rs, out := s.inService(s.replicas(svc.Name))
 		// Out of service (drained): stopped once idle, whatever the minimum (it isn't counted)
-		for _, m := range out {
-			s.stopReplica(svc, m, false)
+		for j := range out {
+			m := &out[j]
+			s.stopReplica(*svc, *m, false)
 		}
 		running := len(rs)
-		for _, m := range rs {
+		for j := range rs {
+			m := &rs[j]
 			if running <= svc.Min {
 				break
 			}
-			if s.stopReplica(svc, m, false) {
+			if s.stopReplica(*svc, *m, false) {
 				running--
 			}
 		}
@@ -586,10 +596,10 @@ func (s *Server) stopReplica(svc Service, m Machine, force bool) bool {
 			old = snap.Name
 		}
 		if old != "" {
-			s.RemoveSnapshot(old)
+			_ = s.RemoveSnapshot(old)
 		}
 	}
-	s.RemoveMachine(m.Name)
+	_ = s.RemoveMachine(m.Name)
 	s.forget(m.Name)
 	if unsaved {
 		s.note("service.replica_stopped", "service "+svc.Name, "replica %s stopped, unsaved: it failed its health check", m.Name)
@@ -610,9 +620,9 @@ func (s *Server) scaler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.scale()
-			s.probe()
-			s.lifecycle()
+			s.scale()     //nolint:contextcheck // a round once started is finished; ctx ending stops the loop between rounds
+			s.probe()     //nolint:contextcheck // a round once started is finished; ctx ending stops the loop between rounds
+			s.lifecycle() //nolint:contextcheck // a round once started is finished; ctx ending stops the loop between rounds
 		}
 	}
 }
@@ -634,8 +644,10 @@ func (s *Server) RemoveService(name string) error {
 	s.closeListeners(name)
 	lock := s.startLock(name)
 	lock.Lock()
-	for _, m := range s.replicas(name) {
-		s.RemoveMachine(m.Name)
+	replicas := s.replicas(name)
+	for i := range replicas {
+		m := &replicas[i]
+		_ = s.RemoveMachine(m.Name)
 		s.forget(m.Name)
 	}
 	s.svc.mu.Lock()
@@ -648,7 +660,7 @@ func (s *Server) RemoveService(name string) error {
 	saved := svc.Saved
 	s.mu.Unlock()
 	if saved != "" {
-		s.RemoveSnapshot(saved)
+		_ = s.RemoveSnapshot(saved)
 	}
 	s.note("service.removed", "service "+name, "removed")
 	s.dropLinks(KindService, name)
@@ -676,7 +688,9 @@ func (s *Server) ServiceStatus(name string) (*ServiceStatus, error) {
 		return nil, errStatus(404, "no service called %s", name)
 	}
 	st.Replicas = []Replica{}
-	for _, m := range s.replicas(name) {
+	replicas := s.replicas(name)
+	for i := range replicas {
+		m := &replicas[i]
 		r := Replica{Machine: m.Name}
 		s.svc.mu.Lock()
 		if a := s.svc.activity[m.Name]; a != nil {

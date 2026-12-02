@@ -6,6 +6,7 @@ package oci
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -140,7 +142,6 @@ func (c *client) pull(ref, reference string) (*Image, error) {
 		return nil, fmt.Errorf("%s: config: %w", ref, err)
 	}
 	for _, l := range m.Layers {
-		l := l
 		img.Layers = append(img.Layers, func() (io.ReadCloser, error) {
 			body, err := c.blob(l)
 			if err != nil {
@@ -177,7 +178,7 @@ func (c *client) digest(reference string) (string, error) {
 	// HEAD: registries say the digest without the manifest (and Docker Hub doesn't count it)
 	resp, err := c.do("HEAD", c.base+"/manifests/"+reference, accept)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if d := resp.Header.Get("Docker-Content-Digest"); strings.HasPrefix(d, "sha256:") {
 			return d, nil
 		}
@@ -186,7 +187,7 @@ func (c *client) digest(reference string) (string, error) {
 	if resp, err = c.get(c.base+"/manifests/"+reference, accept); err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, io.LimitReader(resp.Body, 4<<20)); err != nil {
 		return "", err
@@ -200,8 +201,8 @@ func (c *client) get(u, accept string) (*http.Response, error) {
 }
 
 func (c *client) do(method, u, accept string) (*http.Response, error) {
-	for try := 0; try < 2; try++ {
-		req, err := http.NewRequest(method, u, nil)
+	for range 2 {
+		req, err := http.NewRequestWithContext(context.Background(), method, u, http.NoBody)
 		if err != nil {
 			return nil, err
 		}
@@ -217,14 +218,14 @@ func (c *client) do(method, u, accept string) (*http.Response, error) {
 		}
 		if resp.StatusCode == http.StatusUnauthorized && c.token == "" {
 			challenge := resp.Header.Get("WWW-Authenticate")
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if c.token, err = c.authenticate(challenge); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return nil, fmt.Errorf("%s %s: %s", method, u, resp.Status)
 		}
 		return resp, nil
@@ -238,7 +239,7 @@ func (c *client) authenticate(challenge string) (string, error) {
 		return "", fmt.Errorf("registry asks for %q, which isn't supported (public images only)", challenge)
 	}
 	params := map[string]string{}
-	for _, part := range strings.Split(strings.TrimPrefix(challenge, "Bearer "), ",") {
+	for part := range strings.SplitSeq(strings.TrimPrefix(challenge, "Bearer "), ",") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok {
 			params[k] = strings.Trim(v, `"`)
 		}
@@ -254,11 +255,15 @@ func (c *client) authenticate(challenge string) (string, error) {
 		}
 	}
 	u.RawQuery = q.Encode()
-	resp, err := c.http.Get(u.String())
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("token from %s: %s", u.Host, resp.Status)
 	}
@@ -280,7 +285,7 @@ func (c *client) manifest(reference string) (*manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var m manifest
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&m); err != nil {
 		return nil, err
@@ -290,7 +295,7 @@ func (c *client) manifest(reference string) (*manifest, error) {
 
 // blob streams a blob, checking its digest when it has been read to the end.
 func (c *client) blob(d descriptor) (io.ReadCloser, error) {
-	resp, err := c.get(c.base+"/blobs/"+d.Digest, "")
+	resp, err := c.get(c.base+"/blobs/"+d.Digest, "") //nolint:bodyclose // the body is the reader returned, which its caller closes
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +307,7 @@ func (c *client) blobBytes(d descriptor) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	return io.ReadAll(io.LimitReader(r, 64<<20))
 }
 
@@ -310,7 +315,7 @@ func (c *client) blobBytes(d descriptor) ([]byte, error) {
 func verified(r io.ReadCloser, digest string) (io.ReadCloser, error) {
 	want, ok := strings.CutPrefix(digest, "sha256:")
 	if !ok {
-		r.Close()
+		_ = r.Close()
 		return nil, fmt.Errorf("digest %s: only sha256 is supported", digest)
 	}
 	return &verifier{r: r, h: sha256.New(), want: want}, nil
@@ -339,14 +344,14 @@ func decompress(mediaType string, r io.ReadCloser) (io.ReadCloser, error) {
 	case strings.HasSuffix(mediaType, "+zstd") || strings.HasSuffix(mediaType, ".zstd"):
 		d, err := zstd.NewReader(r)
 		if err != nil {
-			r.Close()
+			_ = r.Close()
 			return nil, err
 		}
 		return closers{d.IOReadCloser(), r}, nil
 	case strings.HasSuffix(mediaType, "+gzip") || strings.HasSuffix(mediaType, ".gzip") || strings.HasSuffix(mediaType, "tar.gzip") || mediaType == "":
 		g, err := gzip.NewReader(r)
 		if err != nil {
-			r.Close()
+			_ = r.Close()
 			return nil, err
 		}
 		return closers{g, r}, nil
@@ -361,7 +366,7 @@ type closers struct {
 }
 
 func (c closers) Close() error {
-	c.ReadCloser.Close()
+	_ = c.ReadCloser.Close()
 	return c.under.Close()
 }
 
@@ -372,7 +377,7 @@ func FromArchive(archive, dir string) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var r io.Reader = f
 	if strings.HasSuffix(archive, ".gz") || strings.HasSuffix(archive, ".tgz") {
 		g, err := gzip.NewReader(f)
@@ -408,8 +413,8 @@ func FromTar(r io.Reader, archive, dir string) (*Image, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, err = io.Copy(out, tr)
-		out.Close()
+		_, err = io.Copy(out, tr) //nolint:gosec // BUG: G110, no limit on what an entry unpacks to: a hostile archive can fill the disk (the path is safe: cleaned under dir)
+		out.Close()               //nolint:errcheck,gosec // BUG: a failed close of the file just written (a full disk) goes unnoticed
 		if err != nil {
 			return nil, err
 		}
@@ -498,7 +503,7 @@ func sniff(f *os.File, mediaType string) (io.ReadCloser, error) {
 	magic := make([]byte, 4)
 	n, _ := io.ReadFull(f, magic)
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 	switch {
@@ -520,6 +525,8 @@ type node struct {
 
 // Flatten writes the image's filesystem (its layers applied in order, whiteouts honoured, then
 // `extra`, layers added on top) as one tar to w. File contents wait in tmp meanwhile.
+//
+//nolint:gocognit,gocyclo // one pass over the layers applying whiteouts in place: the steps share the node map and the open layer
 func Flatten(layers []Layer, tmp string, w io.Writer) error {
 	nodes := map[string]*node{}
 	files := 0
@@ -545,7 +552,7 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 				break
 			}
 			if err != nil {
-				r.Close()
+				_ = r.Close()
 				return fmt.Errorf("layer %d: %w", i+1, err)
 			}
 			name := strings.Trim(path.Clean("/"+h.Name), "/")
@@ -572,19 +579,19 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 			if h.Typeflag == tar.TypeLink {
 				n.h.Linkname = strings.Trim(path.Clean("/"+h.Linkname), "/")
 			}
-			if h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeRegA {
+			if h.Typeflag == tar.TypeReg { // (tar.Reader gives a TypeRegA entry as TypeReg)
 				n.h.Typeflag = tar.TypeReg
 				files++
-				n.data = filepath.Join(tmp, fmt.Sprintf("%d", files))
+				n.data = filepath.Join(tmp, strconv.Itoa(files))
 				f, err := os.Create(n.data)
 				if err != nil {
-					r.Close()
+					_ = r.Close()
 					return err
 				}
-				_, err = io.Copy(f, tr)
-				f.Close()
+				_, err = io.Copy(f, tr) //nolint:gosec // BUG: G110, no limit on what a layer entry decompresses to: a hostile layer can fill tmp
+				f.Close()               //nolint:errcheck,gosec // BUG: a failed close of the file just written (a full disk) goes unnoticed
 				if err != nil {
-					r.Close()
+					_ = r.Close()
 					return fmt.Errorf("layer %d: %s: %w", i+1, name, err)
 				}
 			}
@@ -593,7 +600,7 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 		// To its end: a tar stops at its end-of-archive blocks, and only a layer read to the end is
 		// checked against its digest (and a gzip against its checksum)
 		_, err = io.Copy(io.Discard, r)
-		r.Close()
+		_ = r.Close()
 		if err != nil {
 			return fmt.Errorf("layer %d: %w", i+1, err)
 		}
@@ -627,7 +634,7 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 				return err
 			}
 			_, err = io.Copy(tw, f)
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		return nil

@@ -11,20 +11,24 @@ import (
 func TestExtendsOfOnePackAtOnceLeaveAWholeOne(t *testing.T) {
 	system := t.TempDir()
 	blobs := filepath.Join(system, "filesystem")
-	os.MkdirAll(blobs, 0o755)
+	if err := os.MkdirAll(blobs, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	fs := `{"version":3,"size":3,"fsroot":[["a",3,0,33188,0,0,"aaaaaaaaaa.bin.zst"]]}`
-	os.WriteFile(filepath.Join(system, "filesystem.json"), []byte(fs), 0o644)
-	os.WriteFile(filepath.Join(blobs, "aaaaaaaaaa.bin.zst"), make([]byte, 1<<20), 0o644)
+	if err := os.WriteFile(filepath.Join(system, "filesystem.json"), []byte(fs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blobs, "aaaaaaaaaa.bin.zst"), make([]byte, 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _, _, err := ExtendWarmPack(system, blobs, []string{"aaaaaaaaaa.bin.zst"})
 			errs <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

@@ -29,7 +29,7 @@ func TestMachinesWaitForRoomInTheMemoryBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("t")
+	defer func() { _ = d.c.RemoveTemplate("t") }()
 	mu.Lock()
 	servers[tpl.Pid] = true
 	mu.Unlock()
@@ -41,7 +41,7 @@ func TestMachinesWaitForRoomInTheMemoryBudget(t *testing.T) {
 		}
 	}
 	// A third waits for room: a's going makes it
-	go func() { time.Sleep(300 * time.Millisecond); d.c.RemoveMachine("a") }()
+	go func() { time.Sleep(300 * time.Millisecond); _ = d.c.RemoveMachine("a") }()
 	begun := time.Now()
 	if _, err := d.c.Up(Up{Template: "t", Name: "c"}); err != nil {
 		t.Fatalf("c, once a went: %v", err)
@@ -64,8 +64,10 @@ func TestAMachineStopsWhenItsTimeToLiveIsUp(t *testing.T) {
 	fastScaling(t)
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	defer d.c.RemoveTemplate("t")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("t") }()
 	m, err := d.c.Up(Up{Template: "t", Name: "brief", TTL: Duration(time.Second)})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +123,7 @@ func TestAnIdleTemplateSleepsAndWakesOnItsNextUse(t *testing.T) {
 	if asleep() {
 		t.Error("asleep with a machine on it")
 	}
-	d.c.RemoveMachine(m.Name)
+	_ = d.c.RemoveMachine(m.Name)
 	waitFor(t, asleep)
 	// A template job wakes it too
 	if out := output(t)(d.c.TemplateJob("t", control.JobRequest{Cmd: "x"})); out != "fresh: 1\n" {
@@ -138,7 +140,7 @@ func TestAnIdleTemplateSleepsAndWakesOnItsNextUse(t *testing.T) {
 	if _, err := d.c.Up(Up{Template: "t", Name: "again"}); err != nil {
 		t.Errorf("woken after a restart: %v", err)
 	}
-	d.c.RemoveTemplate("t")
+	_ = d.c.RemoveTemplate("t")
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "x", Idle: Duration(time.Millisecond)}); statusOf(err) != 400 {
 		t.Errorf("too short an idle: %v", err)
 	}
@@ -177,7 +179,7 @@ func TestATemplateJobIsAdmittedToTheMemoryBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("t")
+	defer func() { _ = d.c.RemoveTemplate("t") }()
 	mu.Lock()
 	servers[tpl.Pid] = true
 	mu.Unlock()

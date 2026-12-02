@@ -26,12 +26,12 @@ func remoteDaemon(t *testing.T, policy Policy) (*daemonUnderTest, *Client) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
-	l.Close()
+	_ = l.Close()
 	d := startDaemon(t, shortTemp(t), Options{Listen: addr, Token: "0123456789abcdef", Remote: policy})
 	waitFor(t, func() bool {
 		c, err := net.Dial("tcp", addr)
 		if err == nil {
-			c.Close()
+			_ = c.Close()
 		}
 		return err == nil
 	})
@@ -66,7 +66,9 @@ func TestARemoteRequestNamesNoPathOfThisHost(t *testing.T) {
 	}
 	// Removed, and old enough, its upload goes with it
 	old := time.Now().Add(-2 * time.Hour)
-	os.Chtimes(tm.Site, old, old)
+	if err := os.Chtimes(tm.Site, old, old); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.RemoveTemplate("up"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,9 @@ func TestASiteRootLetsARemoteRequestNameAPath(t *testing.T) {
 	}
 	// A link out of the root is followed, and refused
 	link := filepath.Join(filepath.Dir(site), "out")
-	os.Symlink(t.TempDir(), link)
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.call("POST", "/v1/templates", AddTemplate{Site: link, Name: "out"}, nil); statusOf(err) != 403 {
 		t.Errorf("a link out of the root: %v", err)
 	}
@@ -148,7 +152,7 @@ func TestTheTCPAPIServesTLS(t *testing.T) {
 	selfSigned(t, cert, key)
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
-	l.Close()
+	_ = l.Close()
 	d := startDaemon(t, shortTemp(t), Options{Listen: addr, Token: "0123456789abcdef", TLSCert: cert, TLSKey: key})
 	defer d.stop(t)
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
@@ -158,14 +162,14 @@ func TestTheTCPAPIServesTLS(t *testing.T) {
 		resp, err = client.Get("https://" + addr + "/v1/health")
 		return err == nil
 	})
-	resp.Body.Close()
-	if resp.StatusCode != 401 {
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("over TLS without the token: %s", resp.Status)
 	}
 	// Plain HTTP gets Go's 400 for an HTTP request to an HTTPS server, never the API
 	if resp, err := http.Get("http://" + addr + "/v1/health"); err == nil {
-		resp.Body.Close()
-		if resp.StatusCode != 400 {
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("plain HTTP on a TLS listener: %s", resp.Status)
 		}
 	}
@@ -194,13 +198,19 @@ func selfSigned(t *testing.T, certPath, keyPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "daemon"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "daemon"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
 	if err != nil {
 		t.Fatal(err)
 	}
 	kd, _ := x509.MarshalECPrivateKey(k)
-	os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
-	os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd}), 0o600)
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd}), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

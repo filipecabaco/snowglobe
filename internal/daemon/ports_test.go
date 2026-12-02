@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -10,8 +11,10 @@ func TestPortsMapHostPortsToMachinesAndServices(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	defer d.c.RemoveTemplate("t")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("t") }()
 	m, err := d.c.Up(Up{Template: "t", Name: "web", Ports: []string{"0:8000", "0:9000"}})
 	if err != nil {
 		t.Fatal(err)
@@ -20,7 +23,7 @@ func TestPortsMapHostPortsToMachinesAndServices(t *testing.T) {
 	if _, err := d.c.AddService(Service{Name: "api", Template: "t", Ports: []Port{{IP: "127.0.0.1", Host: free, Guest: 8080}}, Max: 1}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveService("api")
+	defer func() { _ = d.c.RemoveService("api") }()
 
 	ps, err := d.c.Ports()
 	if err != nil || len(ps) != 3 {
@@ -55,7 +58,7 @@ func TestPortsMapHostPortsToMachinesAndServices(t *testing.T) {
 		t.Errorf("a service's, on every address: %+v", c)
 	}
 	other, _ := net.Listen("tcp", "127.0.0.1:0")
-	defer other.Close()
+	defer func() { _ = other.Close() }()
 	op := other.Addr().(*net.TCPAddr).Port
 	if c, _ := d.c.CheckPort("127.0.0.1", op); c.Free || c.By != "another program" || c.Detail == "" {
 		t.Errorf("another program's: %+v", c)
@@ -65,10 +68,10 @@ func TestPortsMapHostPortsToMachinesAndServices(t *testing.T) {
 	}
 	for _, bad := range []string{"port=0", "port=70000", "port=x", "port=80&ip=nope"} {
 		resp, _ := d.c.http.Get(d.c.base + "/v1/ports/check?" + bad)
-		if resp.StatusCode != 400 {
+		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, resp.StatusCode)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 
@@ -77,6 +80,6 @@ func freePort(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
 }

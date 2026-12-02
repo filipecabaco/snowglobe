@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -102,7 +103,7 @@ func Run(o Options) error {
 	// A blob store on another origin (an absolute baseurl in the page) is cached as well
 	blobsJSON := `""`
 	if page, err := os.ReadFile(filepath.Join(site, "index.html")); err == nil {
-		if m := baseurl.FindSubmatch(page); m != nil && (bytes.HasPrefix(m[1], []byte("https://")) || bytes.HasPrefix(m[1], []byte("http://"))) {
+		if m := baseurl.FindSubmatch(page); len(m) > 1 && (bytes.HasPrefix(m[1], []byte("https://")) || bytes.HasPrefix(m[1], []byte("http://"))) {
 			b, _ := json.Marshal(string(m[1]))
 			blobsJSON = string(b)
 		}
@@ -111,10 +112,10 @@ func Run(o Options) error {
 		"__CACHE__", "snowglobe-"+run.BuiltAt.UTC().Format("20060102T150405"),
 		"__SHELL__", string(shellJSON),
 		// Several CPUs need a cross-origin isolated page (see internal/site/isolate.js)
-		"__ISOLATE__", fmt.Sprint(run.CPUs > 1),
+		"__ISOLATE__", strconv.FormatBool(run.CPUs > 1),
 		"__BLOBS__", blobsJSON,
 	).Replace(serviceWorker)
-	if err := os.WriteFile(filepath.Join(site, "sw.js"), []byte(sw), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(site, "sw.js"), []byte(sw), 0o644); err != nil { //nolint:gosec // site is the build output directory the caller chose
 		return err
 	}
 
@@ -147,7 +148,7 @@ func injectHead(file, name, shortName string) error {
 		return fmt.Errorf("%s has no </head>", file)
 	}
 	html = strings.Replace(html, "</head>", strings.TrimRight(b.String(), "\n")+"\n</head>", 1)
-	return os.WriteFile(file, []byte(html), 0o644)
+	return os.WriteFile(file, []byte(html), 0o644) //nolint:gosec // file is the site's own index.html, under the build output directory
 }
 
 // writeIcon draws the mark: the signal dot on ink, full-bleed so platforms can mask it, with the
@@ -159,11 +160,11 @@ func writeIcon(file string, size int) error {
 	center := float64(size) / 2
 	radius := float64(size) * 0.2
 	const samples = 4 // per axis, for smooth edges
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
+	for y := range size {
+		for x := range size {
 			inside := 0
-			for sy := 0; sy < samples; sy++ {
-				for sx := 0; sx < samples; sx++ {
+			for sy := range samples {
+				for sx := range samples {
 					dx := float64(x) + (float64(sx)+0.5)/samples - center
 					dy := float64(y) + (float64(sy)+0.5)/samples - center
 					if math.Hypot(dx, dy) <= radius {
@@ -180,7 +181,7 @@ func writeIcon(file string, size int) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best effort on the error paths: the success path closes it below
 	if err := png.Encode(f, img); err != nil {
 		return err
 	}

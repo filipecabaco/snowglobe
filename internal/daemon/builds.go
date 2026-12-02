@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,7 +163,7 @@ func (bs *builds) write(b *Build) {
 	data, _ := json.MarshalIndent(b, "", "  ")
 	tmp := filepath.Join(b.dir, "build.json.tmp")
 	if os.WriteFile(tmp, data, 0o600) == nil {
-		os.Rename(tmp, filepath.Join(b.dir, "build.json"))
+		_ = os.Rename(tmp, filepath.Join(b.dir, "build.json"))
 	}
 }
 
@@ -186,7 +187,7 @@ var maxQueued = 32
 // output in the build's log; once built, a template of it (unless NoTemplate), or its artifact
 // (Artifact). An artifact build of what was built already with the same options is not built
 // again: the answer is the build that made it (Cached), or the one making it.
-func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
+func (s *Server) StartBuild(req BuildRequest) (*Build, error) { //nolint:gocognit,gocyclo // one request's validation and setup, step after step; split up, the order is harder to follow
 	f := s.o.Features
 	if f.ArtifactsOnly {
 		req.Artifact = true
@@ -200,9 +201,11 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
 	if req.Network == "none" {
 		req.Network = ""
 	}
-	b := &Build{ID: randomName("build"), Name: req.Name, Network: req.Network, Memory: req.Memory, CPUs: req.CPUs, Kernel: req.Kernel,
+	b := &Build{
+		ID: randomName("build"), Name: req.Name, Network: req.Network, Memory: req.Memory, CPUs: req.CPUs, Kernel: req.Kernel,
 		MemoryLimits: req.MemoryLimits, Builder: req.Builder, Status: "queued", Created: time.Now(), noTemplate: req.NoTemplate, pack: req.Artifact,
-		warm: req.Warm, warmRuns: req.WarmRuns}
+		warm: req.Warm, warmRuns: req.WarmRuns,
+	}
 	if b.Name == "" {
 		b.Name = b.ID
 	}
@@ -233,7 +236,7 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
 			given++
 		}
 	}
-	var context string
+	var contextDir string
 	switch {
 	case given > 1:
 		return nil, errStatus(400, "a source, a Dockerfile or a context: one of them")
@@ -243,7 +246,7 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
 	case req.Context != "":
 		b.Kind = "context"
 		var err error
-		if context, b.Input, err = s.takeContext(req.Context); err != nil {
+		if contextDir, b.Input, err = s.takeContext(req.Context); err != nil {
 			return nil, err
 		}
 	case req.Source == "":
@@ -314,8 +317,8 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
 			c.Cached = true
 		}
 		s.builds.mu.Unlock()
-		if context != "" {
-			os.RemoveAll(filepath.Dir(context))
+		if contextDir != "" {
+			_ = os.RemoveAll(filepath.Dir(contextDir))
 		}
 		s.note("build.cached", "build "+c.ID, "%s: built already (%s)", c.Name, c.Status)
 		return &c, nil
@@ -328,8 +331,8 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
 	}
 	if queued >= maxQueued {
 		s.builds.mu.Unlock()
-		if context != "" {
-			os.RemoveAll(filepath.Dir(context))
+		if contextDir != "" {
+			_ = os.RemoveAll(filepath.Dir(contextDir))
 		}
 		return nil, errStatus(429, "%d builds are waiting for their turn already: try again once some have run", queued)
 	}
@@ -345,14 +348,14 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) {
 		case "context":
 			// The upload is the build's now, and goes with it
 			b.Source = filepath.Join(b.dir, "src")
-			if err = os.Rename(context, b.Source); err == nil {
-				os.RemoveAll(filepath.Dir(context))
+			if err = os.Rename(contextDir, b.Source); err == nil {
+				_ = os.RemoveAll(filepath.Dir(contextDir))
 			}
 		}
 	}
 	if err != nil {
 		s.builds.mu.Unlock()
-		os.RemoveAll(b.dir)
+		_ = os.RemoveAll(b.dir)
 		return nil, err
 	}
 	b.Site = filepath.Join(b.dir, "site")
@@ -381,7 +384,7 @@ func (s *Server) dockerThere() bool {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return false
 	}
-	return exec.Command("docker", "info", "--format", "{{.ServerVersion}}").Run() == nil
+	return exec.CommandContext(context.Background(), "docker", "info", "--format", "{{.ServerVersion}}").Run() == nil
 }
 
 func (s *Server) runBuild(b *Build) {
@@ -424,7 +427,7 @@ func (s *Server) runBuild(b *Build) {
 	var cmd *exec.Cmd
 	if err == nil {
 		fmt.Fprintf(log, "$ snowglobe %s\n", strings.Join(args, " "))
-		cmd = exec.Command(s.snowglobe(), args...)
+		cmd = exec.CommandContext(context.Background(), s.snowglobe(), args...)
 		cmd.Stdout, cmd.Stderr = log, log
 		// Its log is read as text, by people and agents: no colour codes in it
 		cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb")
@@ -469,7 +472,7 @@ func (s *Server) runBuild(b *Build) {
 		}
 	}
 	if log != nil {
-		log.Close()
+		_ = log.Close()
 	}
 
 	s.builds.mu.Lock()
@@ -494,8 +497,7 @@ func (s *Server) runBuild(b *Build) {
 	case cancelled:
 	case err != nil:
 		b.Status = "failed"
-		var x *exec.ExitError
-		if errors.As(err, &x) {
+		if x, ok := errors.AsType[*exec.ExitError](err); ok {
 			b.Error = fmt.Sprintf("snowglobe build exited %d: %s", x.ExitCode(), lastLines(filepath.Join(b.dir, "build.log"), 1))
 		} else {
 			b.Error = err.Error()
@@ -511,11 +513,11 @@ func (s *Server) runBuild(b *Build) {
 	}
 	if b.pack {
 		// What isn't the artifact goes: the cache holds artifacts, and a failed build only its log
-		os.RemoveAll(b.Site)
-		os.RemoveAll(filepath.Join(b.dir, "src"))
+		_ = os.RemoveAll(b.Site)
+		_ = os.RemoveAll(filepath.Join(b.dir, "src"))
 		b.Site = ""
 		if b.Status != "done" {
-			os.Remove(filepath.Join(b.dir, artifactFile))
+			_ = os.Remove(filepath.Join(b.dir, artifactFile))
 			if s.builds.byKey[b.Key] == b.ID {
 				delete(s.builds.byKey, b.Key)
 			}
@@ -528,7 +530,7 @@ func (s *Server) runBuild(b *Build) {
 		s.evictArtifacts()
 	}
 	if cancelled && added {
-		s.RemoveTemplate(c.Name)
+		_ = s.RemoveTemplate(c.Name)
 	}
 	switch c.Status {
 	case "done":
@@ -633,9 +635,9 @@ func (s *Server) serveBuildLog(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(b.dir, "build.log")
 	for {
 		if f, err := os.Open(path); err == nil {
-			f.Seek(offset, io.SeekStart)
+			_, _ = f.Seek(offset, io.SeekStart)
 			n, _ := io.Copy(w, f)
-			f.Close()
+			_ = f.Close()
 			offset += n
 			if flusher != nil && n > 0 {
 				flusher.Flush()
@@ -648,9 +650,9 @@ func (s *Server) serveBuildLog(w http.ResponseWriter, r *http.Request) {
 		if err != nil || cur.finished() {
 			// What was written as it ended
 			if f, err := os.Open(path); err == nil {
-				f.Seek(offset, io.SeekStart)
-				io.Copy(w, f)
-				f.Close()
+				_, _ = f.Seek(offset, io.SeekStart)
+				_, _ = io.Copy(w, f)
+				_ = f.Close()
 			}
 			return
 		}
@@ -673,7 +675,7 @@ func (s *Server) buildRoutes(mux Router) {
 			return
 		}
 		req.remote = IsRemote(r)
-		v, err := s.StartBuild(req)
+		v, err := s.StartBuild(req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /v1/builds/{id}", func(w http.ResponseWriter, r *http.Request) {

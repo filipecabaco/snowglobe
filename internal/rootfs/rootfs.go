@@ -102,7 +102,7 @@ func Convert(r io.Reader, outDir string, o Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	doc := map[string]any{"fsroot": root, "version": formatVersion, "size": result.TotalSize}
 	if err := json.NewEncoder(f).Encode(doc); err != nil {
@@ -131,9 +131,7 @@ func readAndStore(tr *tar.Reader, blobsDir string, o Options) ([]*entry, error) 
 	jobs := make(chan job, workers*2)
 
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
 			if err != nil {
 				errOnce.Do(func() { werr = err })
@@ -141,7 +139,7 @@ func readAndStore(tr *tar.Reader, blobsDir string, o Options) ([]*entry, error) 
 				}
 				return
 			}
-			defer enc.Close()
+			defer func() { _ = enc.Close() }()
 
 			for j := range jobs {
 				parts := [][]byte{j.data}
@@ -163,7 +161,7 @@ func readAndStore(tr *tar.Reader, blobsDir string, o Options) ([]*entry, error) 
 				entries[j.index].blobs, entries[j.index].chunked = blobs, chunked
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 
 	readErr := func() error {
@@ -205,7 +203,7 @@ func readAndStore(tr *tar.Reader, blobsDir string, o Options) ([]*entry, error) 
 			index := len(entries) - 1
 			mu.Unlock()
 
-			if h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeRegA || h.Typeflag == tar.TypeCont {
+			if h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeCont { // (tar.Reader gives a TypeRegA entry as TypeReg)
 				data, err := io.ReadAll(tr)
 				if err != nil {
 					return fmt.Errorf("reading %s: %w", p, err)
@@ -235,12 +233,12 @@ func writeBlob(target string, data []byte) error {
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
@@ -262,7 +260,7 @@ func buildTree(entries []*entry, blobsDir string) ([]any, *Result, error) {
 		node := []any{path.Base(e.path), e.size, e.mtime, e.mode, e.uid, e.gid}
 
 		switch e.typeflag {
-		case tar.TypeReg, tar.TypeRegA, tar.TypeCont:
+		case tar.TypeReg, tar.TypeCont: // (tar.Reader gives a TypeRegA entry as TypeReg)
 			for _, b := range e.blobs {
 				if prev, ok := fullHash[b.name]; ok && prev != b.hash {
 					return nil, nil, fmt.Errorf("collision in short hash (%s and %s)", prev, b.hash)

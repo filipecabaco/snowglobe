@@ -13,7 +13,9 @@ const filesystem = `{"fsroot":[["bin",0,0,16877,0,0,[["sh",3,0,33261,0,0,"aaaaaa
 
 func write(t *testing.T, p, data string) {
 	t.Helper()
-	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}

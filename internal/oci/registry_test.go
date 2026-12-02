@@ -34,7 +34,7 @@ func newRegistry(t *testing.T) *registry {
 				return
 			}
 			r.tokens++
-			w.Write([]byte(`{"access_token":"t0k"}`))
+			_, _ = w.Write([]byte(`{"access_token":"t0k"}`))
 			return
 		}
 		if r.challenge != "" && req.Header.Get("Authorization") != "Bearer t0k" {
@@ -44,11 +44,11 @@ func newRegistry(t *testing.T) *registry {
 		}
 		repo := "/v2/library/alpine/"
 		if ref, ok := strings.CutPrefix(req.URL.Path, repo+"manifests/"); ok && r.manifests[ref] != nil {
-			w.Write(r.manifests[ref])
+			_, _ = w.Write(r.manifests[ref])
 			return
 		}
 		if digest, ok := strings.CutPrefix(req.URL.Path, repo+"blobs/"); ok && r.blobs[digest] != nil {
-			w.Write(r.blobs[digest])
+			_, _ = w.Write(r.blobs[digest])
 			return
 		}
 		http.NotFound(w, req)
@@ -73,7 +73,7 @@ func zstded(t *testing.T, data []byte) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	w, _ := zstd.NewWriter(&b)
-	w.Write(data)
+	_, _ = w.Write(data)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,8 @@ func (r *registry) image(t *testing.T) {
 		return map[string]any{"digest": digest, "platform": map[string]string{"os": "linux", "architecture": arch}}
 	}
 	r.manifests["3"] = jsonOf(t, map[string]any{"manifests": []any{
-		platform(manifest("amd64"), "amd64"), platform(manifest("arm64"), "arm64")}})
+		platform(manifest("amd64"), "amd64"), platform(manifest("arm64"), "arm64"),
+	}})
 }
 
 func TestPullTakesTheArm64ImageWithAnAnonymousToken(t *testing.T) {
@@ -228,7 +229,9 @@ func TestVerifiedTakesOnlySha256(t *testing.T) {
 
 func TestTarGzLayer(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "kernel.tar.gz")
-	os.WriteFile(file, gzipped(t, tarOf(t, File{Name: "boot/vmlinuz-virt", Mode: 0o644, Data: []byte("k")})), 0o644)
+	if err := os.WriteFile(file, gzipped(t, tarOf(t, File{Name: "boot/vmlinuz-virt", Mode: 0o644, Data: []byte("k")})), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	files := flattened(t, &Image{Layers: []Layer{TarGzLayer(file)}})
 	if files["boot/vmlinuz-virt"] != "k" {
 		t.Errorf("got %v", files)
@@ -237,7 +240,9 @@ func TestTarGzLayer(t *testing.T) {
 		t.Error("a missing archive")
 	}
 	notGzip := filepath.Join(t.TempDir(), "x.tar.gz")
-	os.WriteFile(notGzip, []byte("plain text, not gzip"), 0o644)
+	if err := os.WriteFile(notGzip, []byte("plain text, not gzip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := TarGzLayer(notGzip)(); err == nil {
 		t.Error("not gzip")
 	}

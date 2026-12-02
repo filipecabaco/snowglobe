@@ -67,15 +67,17 @@ func runTop(args []string) error {
 	var mu sync.Mutex
 	var recent []daemon.Event
 	if !*once {
-		go c.Events(ctx, 0, func(ev daemon.Event) bool {
-			mu.Lock()
-			recent = append(recent, ev)
-			if len(recent) > 8 {
-				recent = recent[len(recent)-8:]
-			}
-			mu.Unlock()
-			return true
-		})
+		go func() {
+			_ = c.Events(ctx, 0, func(ev daemon.Event) bool {
+				mu.Lock()
+				recent = append(recent, ev)
+				if len(recent) > 8 {
+					recent = recent[len(recent)-8:]
+				}
+				mu.Unlock()
+				return true
+			})
+		}()
 	}
 	for {
 		mu.Lock()
@@ -130,10 +132,12 @@ func top(w io.Writer, c *daemon.Client, events []daemon.Event) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "TEMPLATE\tSERVER\tMEMORY\tMACHINES")
 	count := map[string]int{}
-	for _, m := range ms {
+	for i := range ms {
+		m := &ms[i]
 		count[m.Template]++
 	}
-	for _, t := range ts {
+	for i := range ts {
+		t := &ts[i]
 		server, mem := fmt.Sprintf("pid %d", t.Pid), mbs(st.Memory["template/"+t.Name])
 		if t.Asleep {
 			server, mem = "asleep", "–"
@@ -143,7 +147,8 @@ func top(w io.Writer, c *daemon.Client, events []daemon.Event) error {
 	if len(svcs) > 0 {
 		fmt.Fprintln(tw, "\t\t\t")
 		fmt.Fprintln(tw, "SERVICE\tREPLICAS\tCONNECTIONS\tPORTS")
-		for _, s := range svcs {
+		for i := range svcs {
+			s := &svcs[i]
 			active := 0
 			for _, r := range s.Replicas {
 				active += r.Active
@@ -158,7 +163,8 @@ func top(w io.Writer, c *daemon.Client, events []daemon.Event) error {
 	if len(ms) > 0 {
 		fmt.Fprintln(tw, "\t\t\t")
 		fmt.Fprintln(tw, "MACHINE\tTEMPLATE\tMEMORY\tUP")
-		for _, m := range ms {
+		for i := range ms {
+			m := &ms[i]
 			up := time.Since(m.Created).Round(time.Second).String()
 			if m.Expires != nil {
 				up += fmt.Sprintf(" (stops in %s)", time.Until(*m.Expires).Round(time.Second))
@@ -166,7 +172,7 @@ func top(w io.Writer, c *daemon.Client, events []daemon.Event) error {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Name, m.Template, mbs(st.Memory[m.Name]), up)
 		}
 	}
-	tw.Flush()
+	_ = tw.Flush()
 	if len(events) > 0 {
 		fmt.Fprintln(w, "\nRECENT")
 		for _, ev := range events {
@@ -191,7 +197,8 @@ func topBuilds(w io.Writer, c *daemon.Client, st *daemon.Stats, v *daemon.Versio
 	fmt.Fprintf(w, "%d builds (%d running), %d artifacts kept, %s %s\n\n", st.Builds, st.BuildsRunning, st.Artifacts, mbs(st.CacheBytes), cache)
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "BUILD\tNAME\tKIND\tSTATUS\tARTIFACT")
-	for i, b := range bs {
+	for i := range bs {
+		b := &bs[i]
 		if i == 20 {
 			break
 		}

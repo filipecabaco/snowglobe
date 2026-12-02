@@ -18,7 +18,7 @@ func (e *e2e) sharedRAM(t *testing.T) {
 	names := []string{fmt.Sprintf("ram-a-%d", os.Getpid()), fmt.Sprintf("ram-b-%d", os.Getpid())}
 	for _, n := range names {
 		e.must(t, 0, "run", e.site, "--runtime", "native", "--name", n, "--detach")
-		defer e.run(t, nil, "stop", n)
+		t.Cleanup(func() { e.run(t, nil, "stop", n) })
 	}
 
 	dir := filepath.Join(cache, "ram")

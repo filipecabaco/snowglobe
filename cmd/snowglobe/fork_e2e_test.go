@@ -44,8 +44,8 @@ func (e *e2e) forkMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		syscall.Kill(-server.Process.Pid, syscall.SIGKILL)
-		server.Wait()
+		_ = syscall.Kill(-server.Process.Pid, syscall.SIGKILL)
+		_ = server.Wait()
 		if t.Failed() {
 			data, _ := os.ReadFile(filepath.Join(dir, "log"))
 			t.Logf("server log:\n%s", data)
@@ -67,10 +67,10 @@ func (e *e2e) forkMachines(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", sock, err)
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		data, _ := json.Marshal(req)
-		c.Write(append(data, '\n'))
-		c.SetReadDeadline(time.Now().Add(2 * time.Minute))
+		mustWrite(t, c, append(data, '\n'))
+		must(t, c.SetReadDeadline(time.Now().Add(2*time.Minute)))
 		line, err := bufio.NewReader(c).ReadBytes('\n')
 		if err != nil {
 			t.Fatalf("%s %v: %v", sock, req, err)
@@ -134,16 +134,16 @@ func (e *e2e) forkMachines(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.Write([]byte(`{"mode":"connect","port":8000}` + "\n"))
-		c.SetReadDeadline(time.Now().Add(20 * time.Second))
+		mustWrite(t, c, []byte(`{"mode":"connect","port":8000}`+"\n"))
+		must(t, c.SetReadDeadline(time.Now().Add(20*time.Second)))
 		r := bufio.NewReader(c)
 		if line, _ := r.ReadString('\n'); !strings.Contains(line, `"connected":8000`) {
 			t.Fatalf("connect: %q", line)
 		}
-		c.Write([]byte("GET / HTTP/1.0\r\n\r\n"))
+		mustWrite(t, c, []byte("GET / HTTP/1.0\r\n\r\n"))
 		data, _ := io.ReadAll(r)
 		body = string(data)
-		c.Close()
+		_ = c.Close()
 		if !strings.Contains(body, "hello from a") {
 			time.Sleep(time.Second)
 		}
@@ -153,7 +153,7 @@ func (e *e2e) forkMachines(t *testing.T) {
 	}
 
 	// A machine stopped: its socket goes, the server serves on, and its place is free again
-	syscall.Kill(int(a["pid"].(float64)), syscall.SIGKILL)
+	must(t, syscall.Kill(int(a["pid"].(float64)), syscall.SIGKILL))
 	time.Sleep(500 * time.Millisecond)
 	if v := spawn("c"); v["error"] != nil {
 		t.Errorf("spawn after a stopped: %v", v)

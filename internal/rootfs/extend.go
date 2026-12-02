@@ -133,27 +133,28 @@ func ExtendWarmPack(system, blobDir string, names []string) (added, files int, b
 	}
 	tmp := out.Name()
 	if err := out.Chmod(0o644); err != nil {
-		out.Close()
-		os.Remove(tmp)
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return 0, 0, 0, err
 	}
 	w := bufio.NewWriter(out)
-	binary.Write(w, binary.LittleEndian, uint32(len(indexJSON)))
-	w.Write(indexJSON)
+	// A bufio.Writer keeps its first error and returns it from Flush, checked below
+	_ = binary.Write(w, binary.LittleEndian, uint32(len(indexJSON))) //nolint:gosec // an index of blob names and sizes, nowhere near 4 GiB (a warm pack is read whole, at most 2 GiB)
+	_, _ = w.Write(indexJSON)
 	for _, b := range blobs {
-		w.Write(b)
+		_, _ = w.Write(b)
 	}
 	if err := w.Flush(); err != nil {
-		out.Close()
-		os.Remove(tmp)
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return 0, 0, 0, err
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return 0, 0, 0, err
 	}
 	if err := os.Rename(tmp, packFile); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return 0, 0, 0, err
 	}
 	return added, len(entries), bytes, nil

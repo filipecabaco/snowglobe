@@ -51,7 +51,7 @@ func fakeJobInstance(t *testing.T, name string, answer func(jobRequest) any) *[]
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	var mu sync.Mutex
 	var reqs []jobRequest
 	go func() {
@@ -62,19 +62,19 @@ func fakeJobInstance(t *testing.T, name string, answer func(jobRequest) any) *[]
 			}
 			line, _ := bufio.NewReader(c).ReadBytes('\n')
 			var req jobRequest
-			json.Unmarshal(line, &req)
+			_ = json.Unmarshal(line, &req)
 			mu.Lock()
 			reqs = append(reqs, req)
 			mu.Unlock()
 			switch reply := answer(req); reply := reply.(type) {
 			case nil:
 			case string:
-				io.WriteString(c, reply)
+				_, _ = io.WriteString(c, reply)
 			default:
 				data, _ := json.Marshal(reply)
-				c.Write(append(data, '\n'))
+				_, _ = c.Write(append(data, '\n'))
 			}
-			c.Close()
+			_ = c.Close()
 		}
 	}()
 	if err := writeState(dir, nativeState{Pid: os.Getpid(), Site: "/sites/demo", VM: "/bin/false", Socket: sock}); err != nil {
@@ -83,7 +83,21 @@ func fakeJobInstance(t *testing.T, name string, answer func(jobRequest) any) *[]
 	return &reqs
 }
 
-func status(n int) *int { return &n }
+// must fails the test on an error from its setup.
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustWrite writes data to w, failing the test if it can't.
+func mustWrite(t testing.TB, w io.Writer, data []byte) {
+	t.Helper()
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // captureStdout is what fn printed on stdout.
 func captureStdout(t *testing.T, fn func()) string {
@@ -98,13 +112,13 @@ func captureStdout(t *testing.T, fn func()) string {
 	done := make(chan []byte)
 	go func() { data, _ := io.ReadAll(r); done <- data }()
 	fn()
-	w.Close()
+	must(t, w.Close())
 	return string(<-done)
 }
 
 func TestJobSendsTheJobAndReadsItsResult(t *testing.T) {
 	reqs := fakeJobInstance(t, "web", func(req jobRequest) any {
-		return JobResult{Status: status(0), Output: []byte("hi\n"), Out: map[string][]byte{"f": []byte("x")}, Ms: 7}
+		return JobResult{Status: new(0), Output: []byte("hi\n"), Out: map[string][]byte{"f": []byte("x")}, Ms: 7}
 	})
 	res, err := Job("web", JobRequest{Cmd: "echo hi", Env: map[string]string{"A": "1"}, Files: map[string][]byte{"in": []byte("data")}})
 	if err != nil {
@@ -155,17 +169,16 @@ func TestShellEndsWithTheCommandsExitStatus(t *testing.T) {
 		result JobResult
 		code   int
 	}{
-		{"success", JobResult{Status: status(0), Output: []byte("out\n")}, 0},
-		{"failure", JobResult{Status: status(3), Output: []byte("out\n")}, 3},
+		{"success", JobResult{Status: new(0), Output: []byte("out\n")}, 0},
+		{"failure", JobResult{Status: new(3), Output: []byte("out\n")}, 3},
 		{"out of time", JobResult{Output: []byte("out\n"), TimedOut: true, Killed: true}, ExitMaxRuntime},
 		{"stopped", JobResult{Output: []byte("out\n"), Cancelled: true}, ExitStopped},
 	} {
 		reqs := fakeJobInstance(t, "web", func(jobRequest) any { return tc.result })
 		var err error
 		out := captureStdout(t, func() { err = Shell("web", "cmd", false, 10) })
-		var exit ExitError
-		if code := 0; errors.As(err, &exit) {
-			code = exit.Code
+		if exit, ok := errors.AsType[ExitError](err); ok {
+			code := exit.Code
 			if code != tc.code {
 				t.Errorf("%s: exit %d, want %d", tc.name, code, tc.code)
 			}
@@ -186,7 +199,7 @@ func TestShellAsJSON(t *testing.T) {
 	fakeJobInstance(t, "web", func(jobRequest) any { return JobResult{Output: []byte("partial"), TimedOut: true, Killed: true} })
 	var err error
 	out := captureStdout(t, func() { err = Shell("web", "sleep 99", true, 1) })
-	if (err != ExitError{Code: ExitMaxRuntime}) {
+	if !errors.Is(err, ExitError{Code: ExitMaxRuntime}) {
 		t.Errorf("got %v", err)
 	}
 	var got map[string]any
@@ -197,9 +210,9 @@ func TestShellAsJSON(t *testing.T) {
 }
 
 func TestCopyAFileIn(t *testing.T) {
-	reqs := fakeJobInstance(t, "web", func(jobRequest) any { return JobResult{Status: status(0)} })
+	reqs := fakeJobInstance(t, "web", func(jobRequest) any { return JobResult{Status: new(0)} })
 	local := filepath.Join(t.TempDir(), "it's.txt")
-	os.WriteFile(local, []byte("data"), 0o640)
+	must(t, os.WriteFile(local, []byte("data"), 0o640))
 	if err := Copy(local, "web:/root/dir"); err != nil {
 		t.Fatal(err)
 	}
@@ -216,11 +229,11 @@ func TestCopyAFileIn(t *testing.T) {
 }
 
 func TestCopyADirectoryIn(t *testing.T) {
-	reqs := fakeJobInstance(t, "web", func(jobRequest) any { return JobResult{Status: status(0)} })
+	reqs := fakeJobInstance(t, "web", func(jobRequest) any { return JobResult{Status: new(0)} })
 	local := t.TempDir()
-	os.MkdirAll(filepath.Join(local, "sub"), 0o755)
-	os.WriteFile(filepath.Join(local, "sub", "a.txt"), []byte("A"), 0o644)
-	os.Symlink("sub/a.txt", filepath.Join(local, "link"))
+	must(t, os.MkdirAll(filepath.Join(local, "sub"), 0o755))
+	must(t, os.WriteFile(filepath.Join(local, "sub", "a.txt"), []byte("A"), 0o644))
+	must(t, os.Symlink("sub/a.txt", filepath.Join(local, "link")))
 	if err := Copy(local, "web:/srv/app"); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +256,7 @@ func TestCopyADirectoryIn(t *testing.T) {
 
 func TestCopyAFileOut(t *testing.T) {
 	reqs := fakeJobInstance(t, "web", func(jobRequest) any {
-		return JobResult{Status: status(0), Out: map[string][]byte{"file": []byte("guest data")}}
+		return JobResult{Status: new(0), Out: map[string][]byte{"file": []byte("guest data")}}
 	})
 	local := filepath.Join(t.TempDir(), "copy.txt")
 	if err := Copy("web:/etc/motd", local); err != nil {
@@ -272,13 +285,13 @@ func TestCopyAFileOut(t *testing.T) {
 func TestCopyADirectoryOut(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	tw.WriteHeader(&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755})
-	tw.WriteHeader(&tar.Header{Name: "./logs/", Typeflag: tar.TypeDir, Mode: 0o755})
-	tw.WriteHeader(&tar.Header{Name: "./logs/app.log", Typeflag: tar.TypeReg, Size: 3, Mode: 0o600})
-	tw.Write([]byte("log"))
-	tw.Close()
+	must(t, tw.WriteHeader(&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755}))
+	must(t, tw.WriteHeader(&tar.Header{Name: "./logs/", Typeflag: tar.TypeDir, Mode: 0o755}))
+	must(t, tw.WriteHeader(&tar.Header{Name: "./logs/app.log", Typeflag: tar.TypeReg, Size: 3, Mode: 0o600}))
+	mustWrite(t, tw, []byte("log"))
+	must(t, tw.Close())
 	fakeJobInstance(t, "web", func(jobRequest) any {
-		return JobResult{Status: status(0), Out: map[string][]byte{"dir.tar": buf.Bytes()}}
+		return JobResult{Status: new(0), Out: map[string][]byte{"dir.tar": buf.Bytes()}}
 	})
 	local := filepath.Join(t.TempDir(), "var")
 	if err := Copy("web:/var", local); err != nil {
@@ -302,16 +315,16 @@ func TestCopyFails(t *testing.T) {
 		result   JobResult
 		want     string
 	}{
-		{"no such guest file", "web:/nope", "local", JobResult{Status: status(1), Output: []byte("cp: /nope: No such file\n")}, "No such file"},
-		{"nothing back", "web:/x", "local", JobResult{Status: status(0)}, "nothing came back"},
+		{"no such guest file", "web:/nope", "local", JobResult{Status: new(1), Output: []byte("cp: /nope: No such file\n")}, "No such file"},
+		{"nothing back", "web:/x", "local", JobResult{Status: new(0)}, "nothing came back"},
 		{"out of time", "web:/x", "local", JobResult{}, "cp web:/x"},
-		{"can't write in the guest", "", "web:/ro/x", JobResult{Status: status(1), Output: []byte("read-only file system")}, "read-only"},
+		{"can't write in the guest", "", "web:/ro/x", JobResult{Status: new(1), Output: []byte("read-only file system")}, "read-only"},
 	} {
 		fakeJobInstance(t, "web", func(jobRequest) any { return tc.result })
 		src, dst := tc.src, filepath.Join(t.TempDir(), tc.dst)
 		if src == "" {
 			src = filepath.Join(t.TempDir(), "f")
-			os.WriteFile(src, nil, 0o644)
+			must(t, os.WriteFile(src, nil, 0o644))
 			dst = tc.dst
 		}
 		if err := Copy(src, dst); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -335,10 +348,10 @@ func TestUntarMakesNoDirectoryOutside(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	outside := t.TempDir()
-	tw.WriteHeader(&tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: outside})
-	tw.WriteHeader(&tar.Header{Name: "link/made/here.txt", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644})
-	tw.Write([]byte("x"))
-	tw.Close()
+	must(t, tw.WriteHeader(&tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: outside}))
+	must(t, tw.WriteHeader(&tar.Header{Name: "link/made/here.txt", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}))
+	mustWrite(t, tw, []byte("x"))
+	must(t, tw.Close())
 	if err := untar(&buf, t.TempDir()); err == nil {
 		t.Fatal("a file under a symlink to outside")
 	}
@@ -350,13 +363,13 @@ func TestUntarMakesNoDirectoryOutside(t *testing.T) {
 func TestUntarRefusesToWriteThroughALink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(t.TempDir(), "target")
-	os.WriteFile(target, []byte("keep"), 0o644)
+	must(t, os.WriteFile(target, []byte("keep"), 0o644))
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	tw.WriteHeader(&tar.Header{Name: "f", Typeflag: tar.TypeSymlink, Linkname: target})
-	tw.WriteHeader(&tar.Header{Name: "f", Typeflag: tar.TypeReg, Size: 4, Mode: 0o644})
-	tw.Write([]byte("evil"))
-	tw.Close()
+	must(t, tw.WriteHeader(&tar.Header{Name: "f", Typeflag: tar.TypeSymlink, Linkname: target}))
+	must(t, tw.WriteHeader(&tar.Header{Name: "f", Typeflag: tar.TypeReg, Size: 4, Mode: 0o644}))
+	mustWrite(t, tw, []byte("evil"))
+	must(t, tw.Close())
 	if err := untar(&buf, dir); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("got %v", err)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -33,7 +34,7 @@ func runSubmit(args []string) error {
 		return err
 	}
 	if len(positional) != 2 {
-		return fmt.Errorf("submit takes a template and a command, quoted as one argument")
+		return errors.New("submit takes a template and a command, quoted as one argument")
 	}
 	c, err := daemonClient()
 	if err != nil {
@@ -74,8 +75,9 @@ func runRuns(args []string) error {
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "ID\tTEMPLATE\tSTATUS\tSTARTED\tCOMMAND")
-		for _, r := range rs {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s ago\t%s\n", r.ID, r.Template, runState(r), time.Since(r.Created).Round(time.Second), r.Cmd)
+		for i := range rs {
+			r := &rs[i]
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s ago\t%s\n", r.ID, r.Template, runState(*r), time.Since(r.Created).Round(time.Second), r.Cmd)
 		}
 		return w.Flush()
 	}
@@ -92,7 +94,7 @@ func runRuns(args []string) error {
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
-	os.Stdout.Write(r.Output)
+	_, _ = os.Stdout.Write(r.Output)
 	fmt.Fprintf(os.Stderr, "%s: %s\n", r.ID, runState(*r))
 	switch {
 	case r.Status == "running":

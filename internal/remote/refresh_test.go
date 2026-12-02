@@ -19,7 +19,7 @@ func TestARefreshLeavesTheSiteARunIsUsing(t *testing.T) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Write(gzipped(t, tarOf(t, map[string]string{"run.json": `{"build":` + build + `}`, "system/state.bin.zst": "state " + build})))
+		_, _ = w.Write(gzipped(t, tarOf(t, map[string]string{"run.json": `{"build":` + build + `}`, "system/state.bin.zst": "state " + build})))
 	}))
 	defer srv.Close()
 	source := srv.URL + "/site.tar.gz"
@@ -52,17 +52,25 @@ func TestARefreshLeavesTheSiteARunIsUsing(t *testing.T) {
 func TestARefreshRemovesOldBuildsNothingUses(t *testing.T) {
 	cacheHome(t)
 	file := filepath.Join(t.TempDir(), "site.tar")
-	os.WriteFile(file, tarOf(t, map[string]string{"run.json": "{}"}), 0o644)
+	if err := os.WriteFile(file, tarOf(t, map[string]string{"run.json": "{}"}), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	dir, err := Unpack(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A build from before, that no process holds
 	stale := filepath.Join(filepath.Dir(dir), "v-stale")
-	os.MkdirAll(stale, 0o755)
-	os.WriteFile(filepath.Join(stale, "run.json"), []byte("{}"), 0o644)
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "run.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// The file changes: unpacked again, under its new size and time
-	os.WriteFile(file, tarOf(t, map[string]string{"run.json": `{"v":2}`}), 0o644)
+	if err := os.WriteFile(file, tarOf(t, map[string]string{"run.json": `{"v":2}`}), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Unpack(file); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +95,6 @@ func openFile(t *testing.T, name string) *os.File {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { f.Close() })
+	t.Cleanup(func() { _ = f.Close() })
 	return f
 }
