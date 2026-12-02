@@ -4,7 +4,7 @@
 # Python + Rich: the plain Python REPL, with Rich installed for tables, syntax, trees and pretty output.
 # numpy and pandas come from Alpine's own packages (built for musl, so nothing compiles here), and the
 # venv sees them through --system-site-packages.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 RUN apk add --no-cache python3 py3-numpy py3-pandas && \
     python3 -m venv --system-site-packages /opt/venv && \

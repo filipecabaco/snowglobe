@@ -7,7 +7,7 @@ RUN go mod download
 COPY main.go ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /life .
 
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 COPY --from=build /life /usr/local/bin/life
 ENV LANG=C.UTF-8 TERM=xterm-256color
 CMD ["life"]

@@ -15,7 +15,7 @@
 
 ARG OLLAMA_VERSION=v0.40.17
 ARG LLAMA_CPP=b12257
-ARG ARMLESS_REF=armless-v0.30.0
+ARG ARMLESS_REF=armless-v0.31.0
 ARG MEMORY=1536
 ARG GPU_MEMORY=4096
 ARG TITLE="Ollama on your GPU"
@@ -67,7 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && \
     ldconfig -r /out && \
     rm /out/etc/ld.so.conf
 
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 COPY --from=glibc /out/usr/glibc /usr/glibc
 COPY --from=glibc /out/etc/ld.so.cache /etc/ld.so.cache
 RUN ln -s /usr/glibc/lib/ld-linux-aarch64.so.1 /lib/ld-linux-aarch64.so.1 && apk add --no-cache ca-certificates

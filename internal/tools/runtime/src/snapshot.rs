@@ -95,8 +95,12 @@ pub fn main(args: &Args) -> Result<u8, String> {
     let site = crate::site::Site::system(&system);
     let (mut vm, clock) = machine::new_vm(&spec, &site)?;
     // In hardware where it can be: a boot in seconds, and a snapshot at the host's counter
-    // frequency, so its runs go on in hardware too (hw.rs)
-    crate::hw::enable_vm(&mut vm);
+    // frequency, so its runs go on in hardware too (hw.rs). Emulated (CI, a container), at Apple
+    // silicon's counter frequency rather than armless's own 62.5 MHz: a run in hardware needs the
+    // frequency the snapshot was made at, and the JIT and the browser take any
+    if !crate::hw::enable_vm(&mut vm) {
+        vm.machine().timer_freq.store(crate::hw::APPLE_COUNTER_HZ, std::sync::atomic::Ordering::SeqCst);
+    }
     vm.board.console_resize(cols, rows);
 
     eprintln!("Booting, please stand by ...");

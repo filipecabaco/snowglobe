@@ -25,7 +25,7 @@ RUN mkdir -p /out/usr/glibc/lib /out/etc && \
     ldconfig -r /out && \
     rm /out/etc/ld.so.conf
 
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 COPY --from=glibc /out/usr/glibc /usr/glibc
 COPY --from=glibc /out/etc/ld.so.cache /etc/ld.so.cache
 # The services' loader path (musl's own is /lib/ld-musl-aarch64.so.1, so the two don't meet), and

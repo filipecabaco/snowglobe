@@ -9,7 +9,7 @@
 # else comes from the registry: `npm install <pkg>` works, through the browser (see below). At boot
 # `serve --watch` builds it, serves it on the machine's network address (where the agent page's
 # preview reaches it), and builds it again on every change to its sources.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 RUN apk add --no-cache nodejs npm
 

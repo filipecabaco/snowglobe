@@ -1,7 +1,7 @@
 # DuckDB: the DuckDB CLI for analytical SQL over CSV, Parquet and JSON files. DuckDB's own musl
 # build of the CLI (it needs libstdc++), pinned by checksum: Alpine has no duckdb package. No
 # network: data comes in as files.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 ARG DUCKDB_VERSION=2.0.0
 ARG DUCKDB_SHA256=59aee3049c335917307f5df1b3722af1335fef99199dc89e8064d1b2838620c7

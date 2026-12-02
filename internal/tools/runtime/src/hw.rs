@@ -116,6 +116,10 @@ pub fn enable_vm(vm: &mut Vm<NativePlatform>) -> bool {
     enable(n, |i, f| f(&mut cpus[i]))
 }
 
+/// The generic timer's frequency on Apple silicon (every M-series chip): what an emulated build's
+/// machine counts at, so that its snapshot runs in hardware on a Mac (snapshot.rs).
+pub const APPLE_COUNTER_HZ: u64 = 24_000_000;
+
 /// `snowglobe-vm hw-check`: whether a machine made here runs in hardware (a small one, made and
 /// dropped), so snowglobe can choose to run sites natively. Says why not (ARMLESS_HV=0 included).
 pub fn check() -> Result<String, String> {

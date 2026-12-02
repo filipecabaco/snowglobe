@@ -1,6 +1,6 @@
 # TypeScript + Zod: the tsx REPL (TypeScript on Node, compiled by esbuild's arm64 binary) with Zod
 # installed, and the network on: fetch() and WebSocket go out through the visitor's browser.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 RUN apk add --no-cache nodejs npm
 

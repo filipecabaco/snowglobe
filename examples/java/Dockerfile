@@ -1,5 +1,5 @@
 # Java + Gson: jshell on OpenJDK 21 with Gson on the classpath.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 RUN apk add --no-cache openjdk21-jdk && \
     # jshell announces creating this on first run; create it now so it isn't on the snapshot

@@ -37,7 +37,7 @@ open(cargo, "w").write(text)
 docker = f"{tools}/Dockerfile"
 text = open(docker).read()
 stage = f"""# armless's browser runtime, compiled from {sha} (bench/use-armless.sh)
-FROM rust:1.99-alpine3.22 AS web
+FROM rust:1.100-alpine3.24 AS web
 RUN apk add --no-cache git clang lld llvm musl-dev && \\
     rustup target add wasm32-unknown-unknown && rustup component add rust-src
 RUN git init -q /armless && cd /armless && \\
@@ -57,6 +57,6 @@ if n != 1:
 open(docker, "w").write(text)
 PY
 
-docker run --rm -v "$tools/runtime:/src" -w /src -e CARGO_NET_GIT_FETCH_WITH_CLI=true rust:1.99-alpine3.22 \
+docker run --rm -v "$tools/runtime:/src" -w /src -e CARGO_NET_GIT_FETCH_WITH_CLI=true rust:1.100-alpine3.24 \
     sh -c 'apk add --no-cache -q git && cargo update -q -p armless'
 grep -A1 '^name = "armless"' "$tools/runtime/Cargo.lock"

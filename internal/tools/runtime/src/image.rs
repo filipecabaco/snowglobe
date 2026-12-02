@@ -57,7 +57,8 @@ pub fn open(site: &Site, memory: usize) -> Option<Image> {
 fn open_in(root: &Path, state: &[u8], memory: usize) -> Result<Image, String> {
     let dir = root.join("ram");
     private_dir(&dir)?;
-    let key = format!("{:x}", Sha256::digest(state));
+    // Lowercase hex, as `{:x}` gave it with sha2 0.10: the names of images cached before still match
+    let key: String = Sha256::digest(state).iter().map(|b| format!("{b:02x}")).collect();
     let (ram, rest) = (dir.join(format!("{key}.ram")), dir.join(format!("{key}.state")));
     // The state goes in after its image: with it there, both are whole
     if !rest.exists() {

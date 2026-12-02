@@ -11,8 +11,8 @@
 # x86-64, where an arm64 compile under QEMU would take hours); only the image the archive is read
 # from is arm64.
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS build
-ARG VERSION=6.18.60
-ARG SHA256=3c2f44ef6acc021a7ad444d9a2e6ec1ef488ff09368793d0004a6080f69d621e
+ARG VERSION=6.18.66
+ARG SHA256=ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9
 RUN apt-get update && \
     apt-get install -y --no-install-recommends build-essential bc flex bison libssl-dev libelf-dev curl ca-certificates xz-utils && \
     if [ "$(uname -m)" != aarch64 ]; then apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu; fi && \
@@ -142,5 +142,5 @@ RUN cross=; [ "$(uname -m)" = aarch64 ] || cross=aarch64-linux-gnu-; \
     make ARCH=arm64 CROSS_COMPILE=$cross -j"$(nproc)" Image
 
 # The image the archive is read from (BuildKernel: a tar of boot/vmlinuz-virt)
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 COPY --from=build /src/arch/arm64/boot/Image /boot/vmlinuz-virt
