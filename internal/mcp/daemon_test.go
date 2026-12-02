@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,15 +40,17 @@ func (f *fakeDaemon) Snapshots() ([]daemon.Snapshot, error) { return f.snapshots
 func (f *fakeDaemon) Services() ([]daemon.ServiceStatus, error) {
 	return f.services, nil
 }
+
 func (f *fakeDaemon) Machines(labels map[string]string) ([]daemon.Machine, error) {
 	var out []daemon.Machine
-	for _, m := range f.machines {
-		if labels["app"] == "" || m.Labels["app"] == labels["app"] {
-			out = append(out, m)
+	for k := range f.machines {
+		if labels["app"] == "" || f.machines[k].Labels["app"] == labels["app"] {
+			out = append(out, f.machines[k])
 		}
 	}
 	return out, nil
 }
+
 func (f *fakeDaemon) AddTemplate(r daemon.AddTemplate) (*daemon.Template, error) {
 	t := daemon.Template{Name: r.Name, Site: r.Site, Idle: r.Idle}
 	f.templates = append(f.templates, t)
@@ -74,12 +75,15 @@ func (f *fakeDaemon) AddSupervisor(s daemon.Supervisor) (*daemon.SupervisorStatu
 }
 func (f *fakeDaemon) RemoveSupervisor(string) error { return nil }
 func (f *fakeDaemon) RestartSupervisor(name string) (*daemon.SupervisorStatus, error) {
-	return &daemon.SupervisorStatus{Supervisor: daemon.Supervisor{Name: name}}, nil
+	return &daemon.SupervisorStatus{Name: name}, nil
 }
+
 func (f *fakeDaemon) SetHealth(string, string, *daemon.Health, map[string]string) error { return nil }
+
 func (f *fakeDaemon) HealService(name string) (*daemon.ServiceStatus, error) {
-	return &daemon.ServiceStatus{Service: daemon.Service{Name: name}}, nil
+	return &daemon.ServiceStatus{Name: name}, nil
 }
+
 func (f *fakeDaemon) Up(u daemon.Up) (*daemon.Machine, error) {
 	if u.Template == "" {
 		return nil, fmt.Errorf("no template called %q", u.Template)
@@ -96,15 +100,19 @@ func (f *fakeDaemon) Fleets() ([]daemon.FleetInfo, error)         { return nil, 
 func (f *fakeDaemon) AddFleet(string) error                       { return nil }
 func (f *fakeDaemon) WriteFleet(string, string) error             { return nil }
 func (f *fakeDaemon) Fleet(string) (json.RawMessage, error)       { return json.RawMessage(`{}`), nil }
+
 func (f *fakeDaemon) StartInstance(string, string) (json.RawMessage, error) {
 	return json.RawMessage(`{}`), nil
 }
+
 func (f *fakeDaemon) StopInstance(string, string) (json.RawMessage, error) {
 	return json.RawMessage(`{}`), nil
 }
+
 func (f *fakeDaemon) ApplyFleet(string, string, string) (json.RawMessage, error) {
 	return json.RawMessage(`{}`), nil
 }
+
 func (f *fakeDaemon) ForgetFleet(string, bool) (json.RawMessage, error) {
 	return json.RawMessage(`{}`), nil
 }
@@ -125,17 +133,21 @@ func (f *fakeDaemon) Job(name string, req control.JobRequest) (*control.JobResul
 	}
 	return ok(req.Cmd + " ran\n"), nil
 }
+
 func (f *fakeDaemon) TemplateJob(name string, req control.JobRequest) (*control.JobResult, error) {
 	f.jobs = append(f.jobs, "template "+name+": "+req.Cmd)
 	return ok("fresh\n"), nil
 }
+
 func (f *fakeDaemon) ServiceJob(name string, req control.JobRequest) (*control.JobResult, error) {
 	f.jobs = append(f.jobs, "service "+name+": "+req.Cmd)
 	return ok("replica\n"), nil
 }
+
 func (f *fakeDaemon) Stats() (*daemon.Stats, error) {
 	return &daemon.Stats{Machines: len(f.machines), MemoryUsed: 852 << 20}, nil
 }
+
 func (f *fakeDaemon) Metrics(since time.Time) (*daemon.Metrics, error) {
 	return &daemon.Metrics{Samples: []daemon.Sample{{Jobs: 3, Ups: 1, JobMsP95: 40}, {Jobs: 2, JobMsP95: 61}}, Totals: daemon.Totals{Jobs: 99}}, nil
 }
@@ -148,6 +160,7 @@ func (f *fakeDaemon) StartBuild(r daemon.BuildRequest) (*daemon.Build, error) {
 	f.builds[b.ID] = b
 	return b, nil
 }
+
 func (f *fakeDaemon) Build(id string) (*daemon.Build, error) {
 	b := f.builds[id]
 	if b == nil {
@@ -168,9 +181,11 @@ func (f *fakeDaemon) BuildLog(id string, offset int64) (string, error) {
 	log := "==> building\n==> done\n"
 	return log[min(int(offset), len(log)):], nil
 }
+
 func (f *fakeDaemon) Ports() ([]daemon.PortMapping, error) {
 	return []daemon.PortMapping{{IP: "127.0.0.1", Host: 8080, Guest: 8000, Kind: "service", Name: "web", Template: "api", Open: true}}, nil
 }
+
 func (f *fakeDaemon) CheckPort(ip string, port int) (*daemon.PortCheck, error) {
 	if ip == "" {
 		ip = "127.0.0.1"
@@ -180,13 +195,16 @@ func (f *fakeDaemon) CheckPort(ip string, port int) (*daemon.PortCheck, error) {
 	}
 	return &daemon.PortCheck{IP: ip, Port: port, Free: true}, nil
 }
+
 func (f *fakeDaemon) SubmitRun(r daemon.SubmitRun) (*daemon.Run, error) {
 	f.jobs = append(f.jobs, "run "+r.Template+": "+r.Cmd)
 	return &daemon.Run{ID: "run-1", Template: r.Template, Cmd: r.Cmd, Status: "running"}, nil
 }
+
 func (f *fakeDaemon) Runs() ([]daemon.Run, error) {
 	return []daemon.Run{{ID: "run-1", Status: "done"}}, nil
 }
+
 func (f *fakeDaemon) Run(id string) (*daemon.Run, error) {
 	if id != "run-1" {
 		return nil, fmt.Errorf("no run called %s", id)
@@ -194,6 +212,7 @@ func (f *fakeDaemon) Run(id string) (*daemon.Run, error) {
 	three := 3
 	return &daemon.Run{ID: id, Status: "done", Exit: &three, Output: []byte("partial report\n")}, nil
 }
+
 func (f *fakeDaemon) Events(ctx context.Context, after int64, fn func(daemon.Event) bool) error {
 	for _, ev := range f.events {
 		if ev.Seq > after && !fn(ev) {
@@ -226,7 +245,9 @@ func call(t *testing.T, d *Daemon, name string, a map[string]any) (string, bool)
 
 func TestTheDaemonsToolsAreListedWithSchemas(t *testing.T) {
 	var out bytes.Buffer
-	(&Daemon{API: newFake(), Version: "v"}).Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`+"\n"+`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n"), &out)
+	if err := (&Daemon{API: newFake(), Version: "v"}).Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`+"\n"+`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if !strings.Contains(lines[0], "snowglobe daemon") {
 		t.Errorf("instructions: %s", lines[0])
@@ -239,7 +260,9 @@ func TestTheDaemonsToolsAreListedWithSchemas(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	json.Unmarshal([]byte(lines[1]), &list)
+	if err := json.Unmarshal([]byte(lines[1]), &list); err != nil {
+		t.Fatal(err)
+	}
 	names := map[string]bool{}
 	for _, tl := range list.Result.Tools {
 		names[tl.Name] = true
@@ -342,9 +365,9 @@ func TestAFleetFileIsDiffedThroughTheDaemon(t *testing.T) {
 	d := &Daemon{API: f, Version: "v"}
 	dir := t.TempDir()
 	site := filepath.Join(dir, "site")
-	os.MkdirAll(site, 0o755)
+	mustMkdir(t, site, 0o755)
 	file := filepath.Join(dir, "snowglobe.toml")
-	os.WriteFile(file, []byte("name = \"demo\"\n[templates.py]\nsite = \"site\"\n[machines.w]\ntemplate = \"py\"\n"), 0o644)
+	mustWrite(t, file, []byte("name = \"demo\"\n[templates.py]\nsite = \"site\"\n[machines.w]\ntemplate = \"py\"\n"), 0o644)
 	text, isErr := call(t, d, "fleet_diff", map[string]any{"file": file})
 	if isErr || !strings.Contains(text, "fleet demo:") || !strings.Contains(text, "template py") || !strings.Contains(text, "machine w") {
 		t.Errorf("diff: %q", text)

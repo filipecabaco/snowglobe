@@ -49,8 +49,10 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/templates":
 		fmt.Fprintf(w, `[{"name":"app","site":"/sites/app","egress":"internet","started":%q},{"name":"db","site":"/sites/db","egress":"none","started":%q}]`, now, now)
 	case r.URL.Path == "/v1/machines":
-		io.WriteString(w, "["+strings.Join([]string{machine("app-r1", "app", "app", "main"), machine("db-r1", "db", "db", "main"),
-			machine("app-2-r1", "app", "app-2", "2"), machine("db-2-r1", "db", "db-2", "2")}, ",")+"]")
+		io.WriteString(w, "["+strings.Join([]string{
+			machine("app-r1", "app", "app", "main"), machine("db-r1", "db", "db", "main"),
+			machine("app-2-r1", "app", "app-2", "2"), machine("db-2-r1", "db", "db-2", "2"),
+		}, ",")+"]")
 	case r.URL.Path == "/v1/services":
 		fmt.Fprintf(w, `[{"name":"db","template":"db","min":1,"max":1,"idle":"5m0s","state":"discard","ports":[{"ip":"127.0.0.1","host":15432,"guest":5432}],"labels":{"snowglobe.fleet":"todo","snowglobe.instance":"main"},"replicas":[{"machine":"db-r1"}],"created":%q}]`, now)
 	case r.URL.Path == "/v1/graph":

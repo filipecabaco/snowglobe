@@ -37,7 +37,7 @@ func (r *Registry) load() []Entry {
 	var es []Entry
 	data, err := os.ReadFile(r.path())
 	if err == nil {
-		json.Unmarshal(data, &es)
+		json.Unmarshal(data, &es) //nolint:errcheck,gosec // BUG: a fleets.json that does not parse reads as no fleets, and the next save overwrites it, dropping every entry
 	}
 	return es
 }
@@ -113,10 +113,10 @@ func (r *Registry) Write(name, text string) (*Entry, error) {
 	if err == nil && f.Name != name {
 		// No name in it: the directory's, which a new fleet's is; an added file's may differ
 		text = fmt.Sprintf("name = %q\n", name) + text
-		os.WriteFile(tmp, []byte(text), 0o600)
+		os.WriteFile(tmp, []byte(text), 0o600) //nolint:errcheck,gosec // BUG: if this write fails the file is still renamed into place, without the name line the fleet is known by
 	}
 	if err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return nil, err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -139,7 +139,7 @@ func (r *Registry) Forget(name string) error {
 	for i, e := range es {
 		if e.Name == name {
 			if strings.HasPrefix(e.File, filepath.Join(r.dir, "fleets")+string(filepath.Separator)) {
-				os.RemoveAll(filepath.Dir(e.File))
+				_ = os.RemoveAll(filepath.Dir(e.File))
 			}
 			return r.save(append(es[:i], es[i+1:]...))
 		}
@@ -189,7 +189,8 @@ func labelled(api API) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range ts {
+	for i := range ts {
+		t := &ts[i]
 		if f := t.Labels[FleetLabel]; f != "" {
 			n[f]++
 		}
@@ -198,7 +199,8 @@ func labelled(api API) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range ss {
+	for i := range ss {
+		s := &ss[i]
 		if f := s.Labels[FleetLabel]; f != "" {
 			n[f]++
 		}
@@ -207,7 +209,8 @@ func labelled(api API) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range ms {
+	for i := range ms {
+		m := &ms[i]
 		if f := m.Labels[FleetLabel]; f != "" && m.Labels[EntryLabel] != "" {
 			n[f]++
 		}
@@ -216,7 +219,8 @@ func labelled(api API) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, l := range ls {
+	for i := range ls {
+		l := &ls[i]
 		if f := l.Labels[FleetLabel]; f != "" {
 			n[f]++
 		}

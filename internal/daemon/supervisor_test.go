@@ -55,7 +55,9 @@ func failMachine(t *testing.T, c *Client, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(fmt.Sprintf("%s.fail-%d", m.Socket, m.Pid), nil, 0o600)
+	if err := os.WriteFile(fmt.Sprintf("%s.fail-%d", m.Socket, m.Pid), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func children(cs ...string) []Child {
@@ -136,8 +138,8 @@ func TestAMachineWhoseProcessEndsIsStartedAgainWithItsLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, job := pidOf(t, c, "db"), pidOf(t, c, "job")
-	syscall.Kill(db, syscall.SIGKILL)
-	syscall.Kill(job, syscall.SIGKILL)
+	_ = syscall.Kill(db, syscall.SIGKILL)
+	_ = syscall.Kill(job, syscall.SIGKILL)
 	// Permanent: up again, as it was, and still linked to
 	waitFor(t, func() bool { p := pidOf(t, c, "db"); return p != 0 && p != db })
 	ls, err := c.Links()

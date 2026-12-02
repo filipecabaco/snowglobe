@@ -10,8 +10,10 @@ func TestARunIsFireAndForget(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	defer d.c.RemoveTemplate("t")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("t") }()
 
 	r, err := d.c.SubmitRun(SubmitRun{Template: "t", Cmd: "make report"})
 	if err != nil {
@@ -56,9 +58,11 @@ func TestOnlyTheNewestRunsAreKept(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	defer d.c.RemoveTemplate("t")
-	for i := 0; i < 4; i++ {
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("t") }()
+	for range 4 {
 		r, _ := d.c.SubmitRun(SubmitRun{Template: "t", Cmd: "x"})
 		waitFor(t, func() bool { got, _ := d.c.Run(r.ID); return got != nil && got.Status != "running" })
 	}

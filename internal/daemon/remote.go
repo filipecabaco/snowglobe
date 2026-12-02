@@ -49,7 +49,7 @@ func IsRemote(r *http.Request) bool {
 // to the daemon) or a site root, symlinks resolved. The error doesn't say whether it exists.
 func (p Policy) Path(path, uploads string) error {
 	refused := errStatus(403, "%s: a request from another host may name a site it uploaded (template add uploads a local one), a URL, or a path under one of the daemon's --site-root directories", path)
-	real, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return refused
 	}
@@ -58,7 +58,7 @@ func (p Policy) Path(path, uploads string) error {
 		if err != nil {
 			continue
 		}
-		if real == r || strings.HasPrefix(real, r+string(os.PathSeparator)) {
+		if resolved == r || strings.HasPrefix(resolved, r+string(os.PathSeparator)) {
 			return nil
 		}
 	}
@@ -96,10 +96,10 @@ func (s *Server) serveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Readable as a site is: the fork server's sandbox reads it
-	os.Chmod(dir, 0o755)
+	_ = os.Chmod(dir, 0o755)
 	body := http.MaxBytesReader(w, r.Body, maxUpload)
 	if err := remote.Extract(body, name, dir); err != nil {
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		reply(w, nil, errStatus(400, "upload: %v", err))
 		return
 	}
@@ -122,6 +122,6 @@ func (s *Server) sweepUploads() {
 		if fi, err := os.Stat(d); used[d] || err != nil || time.Since(fi.ModTime()) < time.Hour {
 			continue
 		}
-		os.RemoveAll(d)
+		_ = os.RemoveAll(d)
 	}
 }

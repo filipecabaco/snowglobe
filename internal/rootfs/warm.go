@@ -180,15 +180,16 @@ func WriteWarmPack(res *Result, sel WarmSelection, outDir string) (files int, by
 	if err != nil {
 		return 0, 0, err
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 
 	w := bufio.NewWriter(out)
-	if err := binary.Write(w, binary.LittleEndian, uint32(len(indexJSON))); err != nil {
+	if err := binary.Write(w, binary.LittleEndian, uint32(len(indexJSON))); err != nil { //nolint:gosec // an index of blob names and sizes, nowhere near 4 GiB (a warm pack is read whole, at most 2 GiB)
 		return 0, 0, err
 	}
-	w.Write(indexJSON)
+	// A bufio.Writer keeps its first error and returns it from Flush, checked below
+	_, _ = w.Write(indexJSON)
 	for _, b := range blobs {
-		w.Write(b)
+		_, _ = w.Write(b)
 	}
 	if err := w.Flush(); err != nil {
 		return 0, 0, err

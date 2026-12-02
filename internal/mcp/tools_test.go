@@ -20,9 +20,9 @@ type jobRequest struct {
 	Home    bool              `json:"home"`
 }
 
-// fakeInstance is a running native instance called name whose control socket answers every job
-// with answer's result. It is this process, as far as its state says: never stop it.
-func fakeInstance(t *testing.T, name string, answer func(jobRequest) instance.JobResult) *[]jobRequest {
+// fakeInstance is a running native instance called box (the Server callTool asks) whose control
+// socket answers every job with answer's result. It is this process, as far as its state says: never stop it.
+func fakeInstance(t *testing.T, answer func(jobRequest) instance.JobResult) *[]jobRequest {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -30,8 +30,8 @@ func fakeInstance(t *testing.T, name string, answer func(jobRequest) instance.Jo
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(cache, "snowglobe", "instances", name)
-	os.MkdirAll(dir, 0o700)
+	dir := filepath.Join(cache, "snowglobe", "instances", "box")
+	mustMkdir(t, dir, 0o700)
 	short, err := os.MkdirTemp("", "sgm-")
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func fakeInstance(t *testing.T, name string, answer func(jobRequest) instance.Jo
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	var reqs []jobRequest
 	go func() {
 		for {
@@ -52,11 +52,11 @@ func fakeInstance(t *testing.T, name string, answer func(jobRequest) instance.Jo
 			}
 			line, _ := bufio.NewReader(c).ReadBytes('\n')
 			var req jobRequest
-			json.Unmarshal(line, &req)
+			_ = json.Unmarshal(line, &req)
 			reqs = append(reqs, req)
 			data, _ := json.Marshal(answer(req))
-			c.Write(append(data, '\n'))
-			c.Close()
+			_, _ = c.Write(append(data, '\n'))
+			_ = c.Close()
 		}
 	}()
 	state, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "socket": sock})
@@ -65,8 +65,6 @@ func fakeInstance(t *testing.T, name string, answer func(jobRequest) instance.Jo
 	}
 	return &reqs
 }
-
-func status(n int) *int { return &n }
 
 // callTool calls a tool over the protocol: its text and whether it is an error.
 func callTool(t *testing.T, name string, args map[string]any) (string, bool) {
@@ -96,14 +94,17 @@ func TestRunCommand(t *testing.T) {
 		want    string
 		isError bool
 	}{
-		{"success", instance.JobResult{Status: status(0), Output: []byte("hi\n\n")}, "hi\n[exit 0]", false},
-		{"failure", instance.JobResult{Status: status(2), Output: []byte("no\n")}, "no\n[exit 2]", true},
-		{"out of time", instance.JobResult{Output: []byte("partial"), TimedOut: true, Killed: true},
-			"partial\n[timed out; everything it started was killed]", true},
+		{"success", instance.JobResult{Status: new(0), Output: []byte("hi\n\n")}, "hi\n[exit 0]", false},
+		{"failure", instance.JobResult{Status: new(2), Output: []byte("no\n")}, "no\n[exit 2]", true},
+		{
+			"out of time",
+			instance.JobResult{Output: []byte("partial"), TimedOut: true, Killed: true},
+			"partial\n[timed out; everything it started was killed]", true,
+		},
 		{"stopped", instance.JobResult{Output: []byte("partial"), Cancelled: true}, "partial\n[stopped]", true},
 		{"refused", instance.JobResult{Error: "a job is running"}, "a job is running", true},
 	} {
-		reqs := fakeInstance(t, "box", func(jobRequest) instance.JobResult { return tc.result })
+		reqs := fakeInstance(t, func(jobRequest) instance.JobResult { return tc.result })
 		text, isError := callTool(t, "run_command", map[string]any{"command": "echo hi", "timeout_seconds": 7})
 		if text != tc.want || isError != tc.isError {
 			t.Errorf("%s: got %q (error %v), want %q (error %v)", tc.name, text, isError, tc.want, tc.isError)
@@ -116,7 +117,7 @@ func TestRunCommand(t *testing.T) {
 }
 
 func TestWriteFile(t *testing.T) {
-	reqs := fakeInstance(t, "box", func(jobRequest) instance.JobResult { return instance.JobResult{Status: status(0)} })
+	reqs := fakeInstance(t, func(jobRequest) instance.JobResult { return instance.JobResult{Status: new(0)} })
 	text, isError := callTool(t, "write_file", map[string]any{"path": "/root/it's here.txt", "content": "hello"})
 	if isError || text != "wrote 5 bytes to /root/it's here.txt" {
 		t.Errorf("got %q, %v", text, isError)
@@ -132,8 +133,8 @@ func TestWriteFile(t *testing.T) {
 	if text, isError := callTool(t, "write_file", map[string]any{"path": "relative.txt", "content": "x"}); !isError || !strings.Contains(text, "absolute") {
 		t.Errorf("a relative path: %q", text)
 	}
-	fakeInstance(t, "box", func(jobRequest) instance.JobResult {
-		return instance.JobResult{Status: status(1), Output: []byte("read-only file system\n")}
+	fakeInstance(t, func(jobRequest) instance.JobResult {
+		return instance.JobResult{Status: new(1), Output: []byte("read-only file system\n")}
 	})
 	if text, isError := callTool(t, "write_file", map[string]any{"path": "/ro/x", "content": "x"}); !isError || text != "read-only file system" {
 		t.Errorf("a failed write: %q", text)
@@ -147,12 +148,12 @@ func TestReadFile(t *testing.T) {
 		want    string
 		isError bool
 	}{
-		{"text", instance.JobResult{Status: status(0), Out: map[string][]byte{"file": []byte("contents")}}, "contents", false},
-		{"binary", instance.JobResult{Status: status(0), Out: map[string][]byte{"file": {0xff, 0xfe, 0}}}, "/etc/f is binary (3 bytes)", true},
-		{"missing", instance.JobResult{Status: status(1), Output: []byte("cp: no such file\n")}, "cp: no such file", true},
-		{"nothing back", instance.JobResult{Status: status(0)}, "", true},
+		{"text", instance.JobResult{Status: new(0), Out: map[string][]byte{"file": []byte("contents")}}, "contents", false},
+		{"binary", instance.JobResult{Status: new(0), Out: map[string][]byte{"file": {0xff, 0xfe, 0}}}, "/etc/f is binary (3 bytes)", true},
+		{"missing", instance.JobResult{Status: new(1), Output: []byte("cp: no such file\n")}, "cp: no such file", true},
+		{"nothing back", instance.JobResult{Status: new(0)}, "", true},
 	} {
-		reqs := fakeInstance(t, "box", func(jobRequest) instance.JobResult { return tc.result })
+		reqs := fakeInstance(t, func(jobRequest) instance.JobResult { return tc.result })
 		text, isError := callTool(t, "read_file", map[string]any{"path": "/etc/f"})
 		if text != tc.want || isError != tc.isError {
 			t.Errorf("%s: got %q (error %v)", tc.name, text, isError)
@@ -191,5 +192,21 @@ func TestBadToolCallParams(t *testing.T) {
 	// Without a version asked for, the one it knows; the title in its instructions
 	if !strings.Contains(lines[1], `"protocolVersion":"2025-06-18"`) || !strings.Contains(lines[1], "(Demo)") {
 		t.Errorf("initialize: %s", lines[1])
+	}
+}
+
+// mustWrite writes a test's file, and fails the test if it can't.
+func mustWrite(t *testing.T, name string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(name, data, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustMkdir makes a test's directory, and fails the test if it can't.
+func mustMkdir(t *testing.T, path string, perm os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(path, perm); err != nil {
+		t.Fatal(err)
 	}
 }

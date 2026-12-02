@@ -42,11 +42,9 @@ func (e *e2e) jobOutputIsolation(t *testing.T) {
 	errs := make([]error, len(marks))
 	var wg sync.WaitGroup
 	for i, m := range marks {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			res[i], errs[i] = c.TemplateJob("e2e-out", control.JobRequest{Cmd: job(m), Timeout: 60})
-		}()
+		})
 	}
 	wg.Wait()
 	for i, m := range marks {
@@ -74,7 +72,8 @@ func (e *e2e) jobOutputIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		var server int
-		for _, tpl := range ts {
+		for i := range ts {
+			tpl := &ts[i]
 			if tpl.Name == "e2e-out" {
 				server = tpl.Pid
 			}
@@ -130,7 +129,7 @@ func children(pid int) []int {
 	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", pid))
 	for _, f := range tasks {
 		data, _ := os.ReadFile(f)
-		for _, w := range strings.Fields(string(data)) {
+		for w := range strings.FieldsSeq(string(data)) {
 			var k int
 			if _, err := fmt.Sscan(w, &k); err == nil {
 				kids = append(kids, k)

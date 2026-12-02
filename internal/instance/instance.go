@@ -166,16 +166,18 @@ func Run(o Options, version string) error {
 	// The sandbox: the guest is an emulated machine with no access to the host, and the container
 	// around it runs unprivileged, read-only, memory-capped and offline unless the site was built
 	// with a network
-	args := []string{"run", "--rm", "--init",
+	args := []string{
+		"run", "--rm", "--init",
 		"--label", label + "=" + site,
 		"--user", "65534:65534", "--read-only", "--tmpfs", "/tmp",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--memory", fmt.Sprintf("%dm", run.MemoryMB+768), "--pids-limit", "256",
-		"-v", site + ":/site:ro"}
+		"-v", site + ":/site:ro",
+	}
 	args = append(args, tools.JITArgs()...)
 	if run.Network != "fetch" {
 		if len(o.Publish) > 0 {
-			return fmt.Errorf("-p needs a guest with a network: build the site with --network fetch")
+			return errors.New("-p needs a guest with a network: build the site with --network fetch")
 		}
 		args = append(args, "--network", "none")
 	}
@@ -247,7 +249,7 @@ func Run(o Options, version string) error {
 
 	if o.Detach {
 		if o.Name == "" {
-			return fmt.Errorf("a detached instance needs --name, to exec into it later")
+			return errors.New("a detached instance needs --name, to exec into it later")
 		}
 		args = append(append(args, "--detach", t.Tag()), append(command, "--detached")...)
 		if _, err := docker.Output(args...); err != nil {
@@ -349,7 +351,7 @@ func List() error {
 			if n == 0 {
 				fmt.Println("NAME\tSITE\tSTARTED\tRUNTIME")
 			}
-			for _, line := range strings.Split(out, "\n") {
+			for line := range strings.SplitSeq(out, "\n") {
 				fmt.Println(line + "\tcontainer")
 				n++
 			}
@@ -363,16 +365,17 @@ func List() error {
 		} else if err != nil {
 			return err
 		}
-		for _, s := range svcs {
+		for i := range svcs {
+			s := &svcs[i]
 			if n == 0 {
 				fmt.Println("NAME\tSITE\tSTARTED\tRUNTIME")
 			}
-			ports := ""
+			var ports strings.Builder
 			for _, p := range s.Ports {
-				ports += " " + p.String()
+				ports.WriteString(" " + p.String())
 			}
 			fmt.Printf("%s\ttemplate %s\t%s ago\tservice (%d running, %d to %d, idle %s, state %s)%s\n", s.Name, s.Template,
-				time.Since(s.Created).Round(time.Second), len(s.Replicas), s.Min, s.Max, time.Duration(s.Idle), s.State, ports)
+				time.Since(s.Created).Round(time.Second), len(s.Replicas), s.Min, s.Max, time.Duration(s.Idle), s.State, ports.String())
 			n++
 		}
 		var ms []daemon.Machine
@@ -381,15 +384,16 @@ func List() error {
 				return err
 			}
 		}
-		for _, m := range ms {
+		for i := range ms {
+			m := &ms[i]
 			if n == 0 {
 				fmt.Println("NAME\tSITE\tSTARTED\tRUNTIME")
 			}
-			ports := ""
+			var ports strings.Builder
 			for _, p := range m.Ports {
-				ports += " " + p.String()
+				ports.WriteString(" " + p.String())
 			}
-			fmt.Printf("%s\ttemplate %s\t%s ago\tdaemon (pid %d)%s\n", m.Name, m.Template, time.Since(m.Created).Round(time.Second), m.Pid, ports)
+			fmt.Printf("%s\ttemplate %s\t%s ago\tdaemon (pid %d)%s\n", m.Name, m.Template, time.Since(m.Created).Round(time.Second), m.Pid, ports.String())
 			n++
 		}
 	}
@@ -420,7 +424,8 @@ func daemonMachine(name string) (*nativeState, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range ts {
+	for i := range ts {
+		t := &ts[i]
 		if t.Name == m.Template {
 			return &nativeState{Pid: m.Pid, VM: t.VM, Socket: m.Socket}, nil
 		}

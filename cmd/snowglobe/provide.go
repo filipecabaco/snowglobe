@@ -54,7 +54,7 @@ func runProvide(args []string) error {
 		return err
 	}
 	req.Artifact, req.NoTemplate = true, true
-	switch fi, err := os.Stat(src); {
+	switch fi, err := os.Stat(src); { //nolint:gosec // the source the user named on the command line
 	case err == nil && fi.IsDir():
 		// A directory of this host: sent as the build's context, whichever host the daemon is on
 		up, err := c.UploadContext(src)
@@ -64,7 +64,7 @@ func runProvide(args []string) error {
 		fmt.Fprintf(os.Stderr, "sent %s: %d files, %.1f MB\n", src, up.Files, float64(up.Bytes)/(1<<20))
 		req.Context = up.Context
 	case err == nil:
-		data, err := os.ReadFile(src)
+		data, err := os.ReadFile(src) //nolint:gosec // the image tarball the user named on the command line
 		if err != nil {
 			return err
 		}
@@ -123,7 +123,7 @@ func runProvide(args []string) error {
 func siteName(src string) string {
 	abs, _ := filepath.Abs(src)
 	base := filepath.Base(abs)
-	if fi, err := os.Stat(src); err == nil && !fi.IsDir() {
+	if fi, err := os.Stat(src); err == nil && !fi.IsDir() { //nolint:gosec // the source the user named on the command line
 		base = filepath.Base(filepath.Dir(abs))
 	} else if err != nil {
 		base = src[strings.LastIndex(src, "/")+1:]

@@ -3,6 +3,7 @@
 package build
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -157,6 +158,8 @@ const (
 )
 
 // Run builds the site.
+//
+//nolint:gocognit,gocyclo // The build's steps in order, each a closure over the same settings: one long sequence reads better than split helpers.
 func Run(o Options, version string) error {
 	out, err := filepath.Abs(o.Out)
 	if err != nil {
@@ -188,7 +191,7 @@ func Run(o Options, version string) error {
 		}
 	}
 	if len(o.BuildArgs) > 0 && nativeBuild {
-		return fmt.Errorf("--build-arg: the native builder builds no Dockerfile (use --builder docker)")
+		return errors.New("--build-arg: the native builder builds no Dockerfile (use --builder docker)")
 	}
 
 	var t *tools.Image
@@ -329,7 +332,7 @@ func Run(o Options, version string) error {
 				return fmt.Errorf("gpu: this armless release has no armless-gpu.js (set %s to a newer armless's page files)", tools.ArmlessWebEnv)
 			}
 		} else {
-			os.Remove(filepath.Join(out, "armless", "armless-gpu.js"))
+			_ = os.Remove(filepath.Join(out, "armless", "armless-gpu.js"))
 		}
 		if ca != nil {
 			if err := ca.WritePage(filepath.Join(out, "system", "tls.json")); err != nil {
@@ -361,7 +364,7 @@ func Run(o Options, version string) error {
 				return err
 			}
 			if nativeBoot {
-				cmd := exec.Command(vm, tools.SnapshotArgs(filepath.Join(out, "system"), s.Memory, s.Ready, s.Exercise,
+				cmd := exec.CommandContext(context.Background(), vm, tools.SnapshotArgs(filepath.Join(out, "system"), s.Memory, s.Ready, s.Exercise,
 					bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, userProgram(s))...)
 				cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 				// It ends with this build, however the build ends (a SIGTERM, a kill -9, the
@@ -384,7 +387,7 @@ func Run(o Options, version string) error {
 		if err != nil {
 			return err
 		}
-		os.Remove(readsFile)
+		_ = os.Remove(readsFile)
 
 		// What a restored machine reads, in the order it first reads it: the page streams the
 		// pack in that order. What only booting read stays out, unless nothing was exercised
@@ -425,9 +428,11 @@ func packsBoot(o Options, s *Settings) bool {
 
 // Page is the page a build with these settings renders.
 func Page(s *Settings, version string) site.Page {
-	return site.Page{Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, CPUs: s.CPUs, JIT: s.JIT, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
+	return site.Page{
+		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, CPUs: s.CPUs, JIT: s.JIT, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
 		Tunnels: s.Tunnels, TunnelToken: s.TunnelToken, ConsoleCols: tools.ConsoleCols, ConsoleRows: tools.ConsoleRows,
-		Agent: s.Agent, AgentExposedTo: s.AgentExposedTo, Version: version}
+		Agent: s.Agent, AgentExposedTo: s.AgentExposedTo, Version: version,
+	}
 }
 
 // RunInfo is what a site says about itself: the measured facts of its build, for pages that
@@ -486,8 +491,8 @@ func writeRunInfo(out string, o Options, s *Settings, fs *rootfs.Result, packFil
 		SavedAtMs     int64   `json:"savedAtMs"`
 	}
 	if data, err := os.ReadFile(filepath.Join(system, "run-meta.json")); err == nil {
-		json.Unmarshal(data, &meta)
-		os.Remove(filepath.Join(system, "run-meta.json"))
+		_ = json.Unmarshal(data, &meta)
+		_ = os.Remove(filepath.Join(system, "run-meta.json"))
 	}
 
 	info := RunInfo{
@@ -575,6 +580,8 @@ func truncate(s string, n int) string {
 }
 
 // Resolve merges options, image labels and defaults.
+//
+//nolint:gocognit,gocyclo // One check after another over the options and labels, in the order they are documented.
 func Resolve(o Options, img *docker.Image) (*Settings, error) {
 	labels := img.Config.Labels
 	label := func(name string) string { return labels[labelPrefix+name] }
@@ -759,8 +766,7 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 	case "none":
 		// What a machine with no kernel can't do yet. Its network is the machine's, as a guest's
 		// (armless user mode has sockets).
-		switch {
-		case o.CPUs > 1:
+		if o.CPUs > 1 {
 			return nil, errors.New("kernel none: one CPU in the page (it builds on several: --build-cpus)")
 		}
 		// What an image's program needs with no kernel when that differs from what it needs with one
@@ -832,7 +838,7 @@ func flattenRootfs(img *oci.Image, systemDir string, noChunks bool) (*rootfs.Res
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(oci.Flatten(img.Layers, tmp, pw)) }()
 	res, err := rootfs.Convert(pr, systemDir, rootfs.Options{NoChunks: noChunks})
-	pr.CloseWithError(err)
+	_ = pr.CloseWithError(err)
 	return res, err
 }
 
@@ -927,14 +933,14 @@ func first(values ...string) string {
 
 // retryStalled runs a boot, and once more if it stalled (tools.ExitBootStalled): a rare stall
 // costs one more boot rather than the build, and the stalled one's CPU state stays in the log.
-func retryStalled(boot func() error, log io.Writer) error {
-	err := boot()
+func retryStalled(try func() error, log io.Writer) error {
+	err := try()
 	var x *exec.ExitError
 	if errors.As(err, &x) && x.ExitCode() == tools.ExitBootStalled {
 		fmt.Fprintln(log, "The boot stalled (its CPUs' state is above, for a bug report); booting again.")
-		err = boot()
+		err = try()
 		if errors.As(err, &x) && x.ExitCode() == tools.ExitBootStalled {
-			return fmt.Errorf("the boot stalled twice: is the app waiting for something that never comes " +
+			return errors.New("the boot stalled twice: is the app waiting for something that never comes " +
 				"(--ready text it never prints, a network it can't reach)? Each stall's CPU state is above")
 		}
 	}

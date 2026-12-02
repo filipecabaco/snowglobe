@@ -117,12 +117,12 @@ func Fingerprint(out string, p Page) (string, error) {
 		}
 		info, err := f.Stat()
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return "", err
 		}
 		fmt.Fprintf(h, "%s:%d\n", name, info.Size())
 		_, err = io.Copy(h, f)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return "", err
 		}
@@ -153,7 +153,7 @@ func assetVersion(out, buildID string) (string, error) {
 			fmt.Fprintf(h, "%s:%d\n", name, info.Size())
 			_, err = io.Copy(h, f)
 		}
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return "", err
 		}
@@ -180,8 +180,10 @@ func Render(out string, p Page) error {
 	if p.Name == "" {
 		p.Name = filepath.Base(out)
 	}
-	scripts := map[string][]byte{"sessions.js": sessionsJS, "session-ui.js": sessionUIJS,
-		"machine-core.js": machineCoreJS, "machine-host.js": machineHostJS, "memory-debug.js": memoryDebugJS}
+	scripts := map[string][]byte{
+		"sessions.js": sessionsJS, "session-ui.js": sessionUIJS,
+		"machine-core.js": machineCoreJS, "machine-host.js": machineHostJS, "memory-debug.js": memoryDebugJS,
+	}
 	for name, source := range scripts {
 		if err := os.WriteFile(filepath.Join(out, name), source, 0o644); err != nil {
 			return err

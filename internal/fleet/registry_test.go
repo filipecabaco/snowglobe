@@ -35,8 +35,12 @@ func TestTheRegistryKeepsFleetsLikeComposeProjects(t *testing.T) {
 
 	// Added from where it is
 	elsewhere := filepath.Join(t.TempDir(), "todo")
-	os.MkdirAll(elsewhere, 0o755)
-	os.WriteFile(filepath.Join(elsewhere, "snowglobe.toml"), []byte("[templates.db]\nsite = \"/sites/db\"\n"), 0o644)
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(elsewhere, "snowglobe.toml"), []byte("[templates.db]\nsite = \"/sites/db\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reg.Add(filepath.Join(elsewhere, "snowglobe.toml")); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +73,9 @@ func TestTheRegistryKeepsFleetsLikeComposeProjects(t *testing.T) {
 	if _, err := os.Stat(e.File); !os.IsNotExist(err) {
 		t.Errorf("web's file after forgetting it: %v", err)
 	}
-	reg.Forget("todo")
+	if err := reg.Forget("todo"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(elsewhere, "snowglobe.toml")); err != nil {
 		t.Errorf("todo's own file: %v", err)
 	}

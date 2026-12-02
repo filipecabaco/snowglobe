@@ -10,13 +10,24 @@ import (
 )
 
 func siteWith(t *testing.T, cpus int) string {
+	t.Helper()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "run.json"), []byte(`{"title":"Go + Bubble Tea in the browser","built_at":"2026-10-09T12:00:00Z","cpus":`+
-		strconv.Itoa(cpus)+`}`), 0o644)
-	os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html><head><title>x</title></head><body></body></html>"), 0o644)
-	os.MkdirAll(filepath.Join(dir, "armless"), 0o755)
-	os.WriteFile(filepath.Join(dir, "armless", "armless.js"), nil, 0o644)
-	os.WriteFile(filepath.Join(dir, "armless", "armless.wasm"), nil, 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(`{"title":"Go + Bubble Tea in the browser","built_at":"2026-10-09T12:00:00Z","cpus":`+
+		strconv.Itoa(cpus)+`}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html><head><title>x</title></head><body></body></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "armless"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "armless", "armless.js"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "armless", "armless.wasm"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -110,7 +121,9 @@ func TestIsolatesSeveralCPUs(t *testing.T) {
 
 func TestRunTwiceKeepsOneBlock(t *testing.T) {
 	dir := site(t)
-	Run(Options{Site: dir})
+	if err := Run(Options{Site: dir}); err != nil {
+		t.Fatal(err)
+	}
 	if err := Run(Options{Site: dir, ShortName: "Life"}); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +138,9 @@ func TestRunTwiceKeepsOneBlock(t *testing.T) {
 
 func TestBlobsElsewhereAreCached(t *testing.T) {
 	dir := site(t)
-	os.WriteFile(filepath.Join(dir, "index.html"), []byte(`<html><head></head><body><script>filesystem: { json: "system/filesystem.json", baseurl: "https://raw.githubusercontent.com/o/r/abc/" }</script></body></html>`), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(`<html><head></head><body><script>filesystem: { json: "system/filesystem.json", baseurl: "https://raw.githubusercontent.com/o/r/abc/" }</script></body></html>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := Run(Options{Site: dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +150,9 @@ func TestBlobsElsewhereAreCached(t *testing.T) {
 	}
 
 	same := site(t)
-	Run(Options{Site: same})
+	if err := Run(Options{Site: same}); err != nil {
+		t.Fatal(err)
+	}
 	sw, _ = os.ReadFile(filepath.Join(same, "sw.js"))
 	if !strings.Contains(string(sw), `const BLOBS = "";`) {
 		t.Error("a site with its own blobs caches nothing from other origins")

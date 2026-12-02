@@ -2,6 +2,7 @@ package instance
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func alive(pid int) bool {
 }
 
 // runNative runs the site with snowglobe-vm at vm, attached or (named) detached.
-func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) error {
+func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) error { //nolint:gocognit,gocyclo // attached and detached runs share their argument building; one function keeps them in step
 	if o.Name != "" && !validName(o.Name) {
 		return fmt.Errorf("--name %s: a name, not a path", o.Name)
 	}
@@ -101,7 +102,7 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 	}
 	for _, spec := range o.Publish {
 		if network != "fetch" {
-			return fmt.Errorf("-p needs a guest with a network: build the site with --network fetch")
+			return errors.New("-p needs a guest with a network: build the site with --network fetch")
 		}
 		p, err := ParsePort(spec)
 		if err != nil {
@@ -156,7 +157,7 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 			if err != nil {
 				return err
 			}
-			defer lock.Close()
+			defer func() { _ = lock.Close() }()
 			defer os.RemoveAll(d) // before the lock goes: only its holder removes it
 			extra = []*os.File{lock}
 			dir = d
@@ -166,10 +167,10 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 			defer removeSocket(sock, d)
 			// snowglobe stop creates it: the run stops itself, killing its job and logging why
 			stop := filepath.Join(d, "stop")
-			os.Remove(stop)
+			_ = os.Remove(stop)
 			args = append(args, "--stop-file", stop)
 		}
-		cmd := exec.Command(vm, append(args, "--socket", sock)...)
+		cmd := exec.CommandContext(context.Background(), vm, append(args, "--socket", sock)...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		cmd.ExtraFiles = extra // the name's lock, held while it runs
 		if err := cmd.Start(); err != nil {
@@ -177,8 +178,10 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 		}
 		// A named run: exec, attach and stop find it while it runs
 		if dir != "" {
-			if err := writeState(dir, nativeState{Pid: cmd.Process.Pid, Site: site, VM: vm, Socket: sock, Started: time.Now(),
-				Logs: logs, StopFile: filepath.Join(dir, "stop")}); err != nil {
+			if err := writeState(dir, nativeState{
+				Pid: cmd.Process.Pid, Site: site, VM: vm, Socket: sock, Started: time.Now(),
+				Logs: logs, StopFile: filepath.Join(dir, "stop"),
+			}); err != nil {
 				return err
 			}
 		}
@@ -186,7 +189,7 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 	}
 
 	if o.Name == "" {
-		return fmt.Errorf("a detached instance needs --name, to exec into it later")
+		return errors.New("a detached instance needs --name, to exec into it later")
 	}
 	st, dir, running := loadNative(o.Name)
 	if running {
@@ -197,13 +200,13 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 		return err
 	}
 	// snowglobe-vm holds the lock from here on, as long as it runs; this copy goes with this command
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	sock, err := socketPath(dir)
 	if err != nil {
 		return err
 	}
 	stop := filepath.Join(dir, "stop")
-	os.Remove(stop)
+	_ = os.Remove(stop)
 	if o.Fork {
 		// One restore, serving jobs on the socket, each in a fork of it: stopped by a signal (it
 		// has no job of its own to end first)
@@ -217,8 +220,8 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 	if err != nil {
 		return err
 	}
-	defer log.Close()
-	cmd := exec.Command(vm, args...)
+	defer func() { _ = log.Close() }() // snowglobe-vm has its own copy
+	cmd := exec.CommandContext(context.Background(), vm, args...)
 	cmd.Stdout, cmd.Stderr = log, log
 	// Its own session: it outlives this command and the terminal it was started from
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -227,8 +230,10 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	if err := writeState(dir, nativeState{Pid: cmd.Process.Pid, Site: site, VM: vm, Socket: sock, Log: logPath, Started: time.Now(),
-		Logs: logs, StopFile: stop, Fork: o.Fork}); err != nil {
+	if err := writeState(dir, nativeState{
+		Pid: cmd.Process.Pid, Site: site, VM: vm, Socket: sock, Log: logPath, Started: time.Now(),
+		Logs: logs, StopFile: stop, Fork: o.Fork,
+	}); err != nil {
 		return err
 	}
 	// Wait until it has restored (or failed)
@@ -241,15 +246,15 @@ func runNative(o Options, site, vm, network string, tunnels []tunnel.Tunnel) err
 			// What it said, before its directory (and the log in it) goes
 			said := lastLines(logPath, 5)
 			removeSocket(sock, dir)
-			os.RemoveAll(dir)
-			return fmt.Errorf("%s stopped while restoring (%v): %s", o.Name, err, said)
+			_ = os.RemoveAll(dir)
+			return fmt.Errorf("%s stopped while restoring (%w): %s", o.Name, err, said)
 		case <-deadline:
 			// Not left running unannounced: ended, and forgotten like one that stopped
-			cmd.Process.Kill()
-			<-exited
+			_ = cmd.Process.Kill()
+			<-exited //nolint:errcheck // waited on for the exit only: the error is the kill's
 			said := lastLines(logPath, 5)
 			removeSocket(sock, dir)
-			os.RemoveAll(dir)
+			_ = os.RemoveAll(dir)
 			return fmt.Errorf("%s did not restore within %s, so it was stopped: %s", o.Name, restoreTimeout, said)
 		case <-time.After(100 * time.Millisecond):
 		}
@@ -277,7 +282,7 @@ func claim(name, dir string) (*os.File, error) {
 		return nil, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
+		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, fmt.Errorf("instance %s is already running", name)
 		}
@@ -330,9 +335,9 @@ func removeSocket(sock, dir string) {
 	if sock == "" || strings.HasPrefix(sock, dir+string(filepath.Separator)) {
 		return
 	}
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	if parent := filepath.Dir(sock); strings.HasPrefix(filepath.Base(parent), "sg-") {
-		os.Remove(parent)
+		_ = os.Remove(parent)
 	}
 }
 
@@ -350,8 +355,7 @@ type ExitError struct{ Code int }
 func (e ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
 
 func exitStatus(err error) error {
-	var x *exec.ExitError
-	if errors.As(err, &x) {
+	if x, ok := errors.AsType[*exec.ExitError](err); ok {
 		return ExitError{Code: x.ExitCode()}
 	}
 	return err
@@ -362,7 +366,7 @@ func firstLine(path, prefix string) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		if strings.HasPrefix(s.Text(), prefix) {
@@ -383,13 +387,13 @@ func lastLines(path string, n int) string {
 
 // execNative and attachNative talk to a native instance's control socket.
 func execNative(st *nativeState, command []string) error {
-	cmd := exec.Command(st.VM, append([]string{"exec", "--socket", st.Socket}, command...)...)
+	cmd := exec.CommandContext(context.Background(), st.VM, append([]string{"exec", "--socket", st.Socket}, command...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return exitStatus(cmd.Run())
 }
 
 func attachNative(st *nativeState) error {
-	cmd := exec.Command(st.VM, "attach", "--socket", st.Socket)
+	cmd := exec.CommandContext(context.Background(), st.VM, "attach", "--socket", st.Socket)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return exitStatus(cmd.Run())
 }
@@ -446,8 +450,8 @@ func listNative() (int, error) {
 			if data, err := os.ReadFile(filepath.Join(d, "state.json")); err == nil && json.Unmarshal(data, &gone) == nil {
 				removeSocket(gone.Socket, d)
 			}
-			os.RemoveAll(d)
-			lock.Close()
+			_ = os.RemoveAll(d)
+			_ = lock.Close()
 			continue
 		}
 		if n == 0 {

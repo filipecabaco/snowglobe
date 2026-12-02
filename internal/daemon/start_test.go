@@ -16,7 +16,7 @@ func TestATemplatesMachinesRunItsStartCommandsBeforeTheyAreHandedOver(t *testing
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "web", Start: []StartCommand{{Cmd: "first"}, {Cmd: "second", Timeout: Duration(time.Minute)}}}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("web")
+	defer func() { _ = d.c.RemoveTemplate("web") }()
 	tpl, err := d.c.Templates()
 	if err != nil || len(tpl) != 1 || len(tpl[0].Start) != 2 || tpl[0].Start[1].Timeout != Duration(time.Minute) {
 		t.Fatalf("the template keeps its start: %+v %v", tpl, err)
@@ -45,7 +45,7 @@ func TestATemplatesMachinesRunItsStartCommandsBeforeTheyAreHandedOver(t *testing
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "plain"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("plain")
+	defer func() { _ = d.c.RemoveTemplate("plain") }()
 	if _, err := d.c.Up(Up{Template: "plain", Name: "p"}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestAMachineWhoseStartCommandFailsGoesAndSaysWhy(t *testing.T) {
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "broken", Start: []StartCommand{{Cmd: "first"}, {Cmd: "false"}, {Cmd: "never"}}}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("broken")
+	defer func() { _ = d.c.RemoveTemplate("broken") }()
 	events, cancel := collect(t, d.c, 0)
 	defer cancel()
 	_, err := d.c.Up(Up{Template: "broken", Name: "m"})
@@ -84,7 +84,7 @@ func TestAMachineWhoseStartCommandFailsGoesAndSaysWhy(t *testing.T) {
 	} {
 		if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "bad", Start: start}); statusOf(err) != 400 {
 			t.Errorf("%s: %v", what, err)
-			d.c.RemoveTemplate("bad")
+			_ = d.c.RemoveTemplate("bad")
 		}
 	}
 }
@@ -96,7 +96,7 @@ func TestATemplatesMachinesStartTheAppAgainBeforeTheirStartCommands(t *testing.T
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "app", RestartApp: true, Start: []StartCommand{{Cmd: "first"}}}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("app")
+	defer func() { _ = d.c.RemoveTemplate("app") }()
 	if tpl, err := d.c.Templates(); err != nil || len(tpl) != 1 || !tpl[0].RestartApp {
 		t.Fatalf("the template keeps restart_app: %+v %v", tpl, err)
 	}
@@ -119,7 +119,7 @@ func TestATemplatesMachinesStartTheAppAgainBeforeTheirStartCommands(t *testing.T
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "plain"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("plain")
+	defer func() { _ = d.c.RemoveTemplate("plain") }()
 	p, err := d.c.Up(Up{Template: "plain", Name: "p"})
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestAMachineWhoseAppDoesntStartAgainGoesAndSaysWhy(t *testing.T) {
 	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "app", RestartApp: true}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.c.RemoveTemplate("app")
+	defer func() { _ = d.c.RemoveTemplate("app") }()
 	_, err := d.c.Up(Up{Template: "app", Name: "m"})
 	if statusOf(err) != 422 || !strings.Contains(err.Error(), "wasn't ready again") {
 		t.Fatalf("up with an app that doesn't start again: %v", err)

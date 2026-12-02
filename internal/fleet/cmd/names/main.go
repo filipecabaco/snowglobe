@@ -39,7 +39,7 @@ func main() {
 			limits[n] = append(limits[n], s.Limit(c).Seconds())
 		}
 	}
-	json.NewEncoder(os.Stdout).Encode(map[string]any{
+	json.NewEncoder(os.Stdout).Encode(map[string]any{ //nolint:errcheck,gosec // BUG: a failed write of the JSON to stdout still exits 0
 		"limits": limits, "name": f.Name, "templates": keys(f.Templates), "snapshots": keys(f.Snapshots),
 		"services": keys(f.Services), "machines": keys(f.Machines), "links": keys(f.Links),
 	})

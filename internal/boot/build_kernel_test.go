@@ -32,8 +32,12 @@ func TestAReleasesKernelInTheCacheIsUsed(t *testing.T) {
 	kernelEnv(t, "")
 	cache, _ := os.UserCacheDir()
 	cached := filepath.Join(cache, "snowglobe", "boot", "snowglobe-boot_1.2.3_arm64.tar.gz")
-	os.MkdirAll(filepath.Dir(cached), 0o755)
-	os.WriteFile(cached, []byte("kernel"), 0o644)
+	if err := os.MkdirAll(filepath.Dir(cached), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cached, []byte("kernel"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if p, err := Kernel("v1.2.3"); err != nil || p != cached {
 		t.Fatalf("got %q, %v", p, err)
 	}

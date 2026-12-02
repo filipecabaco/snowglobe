@@ -32,12 +32,12 @@ func (s *Server) serveAttach(w http.ResponseWriter, r *http.Request) {
 	if cols <= 0 || cols > 500 {
 		cols = 80
 	}
-	vm, err := net.DialTimeout("unix", m.Socket, 5*time.Second)
+	vm, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(context.Background(), "unix", m.Socket) //nolint:contextcheck // the request's context would cut the dial short when the client goes; it has its own timeout
 	if err != nil {
 		reply(w, nil, errStatus(502, "machine %s: %v", m.Name, err))
 		return
 	}
-	defer vm.Close()
+	defer func() { _ = vm.Close() }()
 	hello, _ := json.Marshal(map[string]any{"mode": "attach", "rows": rows, "cols": cols})
 	if _, err := vm.Write(append(hello, '\n')); err != nil {
 		reply(w, nil, errStatus(502, "machine %s: %v", m.Name, err))
@@ -47,7 +47,7 @@ func (s *Server) serveAttach(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(1 << 20)
 	// A service's replica is busy while someone is on its terminal
 	if m.Labels[serviceLabel] != "" {
@@ -68,7 +68,7 @@ func (s *Server) serveAttach(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err != nil {
-				ws.Close(websocket.StatusNormalClosure, fmt.Sprintf("machine %s: its terminal closed", m.Name))
+				_ = ws.Close(websocket.StatusNormalClosure, fmt.Sprintf("machine %s: its terminal closed", m.Name))
 				return
 			}
 		}

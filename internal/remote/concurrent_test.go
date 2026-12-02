@@ -16,15 +16,13 @@ func TestWritesOfOneFileAtOnceEachLandWhole(t *testing.T) {
 	for i := range payloads {
 		payloads[i] = bytes.Repeat([]byte{byte('a' + i)}, 1<<20)
 	}
-	for round := 0; round < 5; round++ {
+	for round := range 5 {
 		var wg sync.WaitGroup
 		errs := make(chan error, len(payloads))
 		for _, p := range payloads {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs <- writeBytes(target, p)
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)

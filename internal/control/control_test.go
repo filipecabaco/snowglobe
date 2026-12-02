@@ -27,7 +27,7 @@ func listen(t *testing.T, handle func(req map[string]any, c net.Conn, r *bufio.R
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -37,7 +37,7 @@ func listen(t *testing.T, handle func(req map[string]any, c net.Conn, r *bufio.R
 			r := bufio.NewReader(c)
 			line, _ := r.ReadBytes('\n')
 			var req map[string]any
-			json.Unmarshal(line, &req)
+			_ = json.Unmarshal(line, &req)
 			handle(req, c, r)
 		}
 	}()
@@ -45,8 +45,8 @@ func listen(t *testing.T, handle func(req map[string]any, c net.Conn, r *bufio.R
 }
 
 func answer(c net.Conn, s string) {
-	io.WriteString(c, s+"\n")
-	c.Close()
+	_, _ = io.WriteString(c, s+"\n")
+	_ = c.Close()
 }
 
 func TestAJobIsSentWithItsDefaultsAndItsResultRead(t *testing.T) {
@@ -81,7 +81,7 @@ func TestAJobFailsSayingWhy(t *testing.T) {
 	} {
 		sock := listen(t, func(_ map[string]any, c net.Conn, _ *bufio.Reader) {
 			if reply == "" {
-				c.Close()
+				_ = c.Close()
 				return
 			}
 			answer(c, reply)
@@ -109,7 +109,7 @@ func TestSpawnAsksByNameAndChecksTheAnswer(t *testing.T) {
 	} {
 		sock := listen(t, func(_ map[string]any, c net.Conn, _ *bufio.Reader) {
 			if reply == "" {
-				c.Close()
+				_ = c.Close()
 				return
 			}
 			answer(c, reply)
@@ -123,17 +123,19 @@ func TestSpawnAsksByNameAndChecksTheAnswer(t *testing.T) {
 func TestConnectIsAStreamToTheGuestPort(t *testing.T) {
 	// An echo after the answer; what the "guest" sends at once comes with the answer
 	sock := listen(t, func(req map[string]any, c net.Conn, r *bufio.Reader) {
-		io.WriteString(c, `{"connected":8000}`+"\nhello ")
-		go func() { io.Copy(c, r); c.Close() }()
+		_, _ = io.WriteString(c, `{"connected":8000}`+"\nhello ")
+		go func() { _, _ = io.Copy(c, r); _ = c.Close() }()
 	})
 	c, err := Connect(sock, 8000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Write([]byte("ping"))
+	if _, err := c.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
 	CloseWrite(c)
 	got, _ := io.ReadAll(c)
-	c.Close()
+	_ = c.Close()
 	if string(got) != "hello ping" {
 		t.Errorf("got %q", got)
 	}
@@ -148,7 +150,7 @@ func TestConnectIsAStreamToTheGuestPort(t *testing.T) {
 }
 
 func TestAlive(t *testing.T) {
-	sock := listen(t, func(_ map[string]any, c net.Conn, _ *bufio.Reader) { c.Close() })
+	sock := listen(t, func(_ map[string]any, c net.Conn, _ *bufio.Reader) { _ = c.Close() })
 	if !Alive(sock) {
 		t.Error("a listening socket isn't alive")
 	}
@@ -199,16 +201,20 @@ func TestAJobCarriesItsLimitsAndSaysWhatEndedIt(t *testing.T) {
 		got = req
 		answer(c, `{"status":137,"output":"aGk=","out":{},"oom":true,"disk_full":true,"output_truncated":true,"cpu_time_exceeded":true,"killed":true,"ms":5}`)
 	})
-	req := JobRequest{Cmd: "make", Timeout: 9, Workdir: "/workspace", MemoryLimitMB: 128, CPUsLimit: 0.5, PidsLimit: 32,
+	req := JobRequest{
+		Cmd: "make", Timeout: 9, Workdir: "/workspace", MemoryLimitMB: 128, CPUsLimit: 0.5, PidsLimit: 32,
 		DiskLimitMB: 64, MaxRSSMB: 512, CPUTimeS: 10, OutputLimit: 1000, CopyLimitMB: 8, Egress: "https", ReadOnlyIn: true,
-		Labels: map[string]string{"exclave.team": "t1"}}
+		Labels: map[string]string{"exclave.team": "t1"},
+	}
 	res, err := Job(sock, "m", req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"mode": "job", "cmd": "make", "timeout": 9.0, "workdir": "/workspace", "memory_limit_mb": 128.0, "cpus_limit": 0.5,
+	want := map[string]any{
+		"mode": "job", "cmd": "make", "timeout": 9.0, "workdir": "/workspace", "memory_limit_mb": 128.0, "cpus_limit": 0.5,
 		"pids_limit": 32.0, "disk_limit_mb": 64.0, "max_rss_mb": 512.0, "cpu_time_s": 10.0, "output_limit": 1000.0, "copy_limit_mb": 8.0,
-		"egress": "https", "read_only_in": true, "labels": map[string]any{"exclave.team": "t1"}}
+		"egress": "https", "read_only_in": true, "labels": map[string]any{"exclave.team": "t1"},
+	}
 	for k, v := range want {
 		if fmt.Sprint(got[k]) != fmt.Sprint(v) {
 			t.Errorf("%s: %v, want %v", k, got[k], v)
@@ -232,10 +238,12 @@ func TestAJobCarriesItsLimitsAndSaysWhatEndedIt(t *testing.T) {
 func TestAJobKeepsTheFirstOfItsOutput(t *testing.T) {
 	big := strings.Repeat("x", 3<<20)
 	sock := listen(t, func(req map[string]any, c net.Conn, r *bufio.Reader) {
-		data, _ := json.Marshal(JobResult{Status: new(int), Output: []byte(big),
-			Out: map[string][]byte{"a\"b.txt": []byte(big), "c.txt": []byte("small")}, Ms: 7})
-		c.Write(append(data, '\n'))
-		c.Close()
+		data, _ := json.Marshal(JobResult{
+			Status: new(int), Output: []byte(big),
+			Out: map[string][]byte{"a\"b.txt": []byte(big), "c.txt": []byte("small")}, Ms: 7,
+		})
+		_, _ = c.Write(append(data, '\n'))
+		_ = c.Close()
 	})
 	res, err := JobLimited(context.Background(), sock, "m", JobRequest{Cmd: "x"}, 1<<20)
 	if err != nil {
@@ -263,7 +271,7 @@ func TestAJobKeepsTheFirstOfItsOutput(t *testing.T) {
 func TestAJobIsGivenUpWithItsContext(t *testing.T) {
 	sock := listen(t, func(req map[string]any, c net.Conn, r *bufio.Reader) {
 		// Never answers
-		go func() { io.Copy(io.Discard, r); c.Close() }()
+		go func() { _, _ = io.Copy(io.Discard, r); _ = c.Close() }()
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()

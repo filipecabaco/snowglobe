@@ -16,7 +16,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,9 +154,11 @@ func New(o Options) (*Server, error) {
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Server{o: o, statePath: filepath.Join(o.Dir, "state.json"), forwards: map[string][]net.Listener{}, svc: newServices(), sup: newSupervisors(), reapEvery: reapEvery, scaleEvery: scaleEvery,
+	s := &Server{
+		o: o, statePath: filepath.Join(o.Dir, "state.json"), forwards: map[string][]net.Listener{}, svc: newServices(), sup: newSupervisors(), reapEvery: reapEvery, scaleEvery: scaleEvery,
 		life: newLifecycle(), memOf: processMemory, ev: newEvents(), meter: newMeter(), metricsEvery: metricsEvery, runs: newRuns(),
-		linkSocks: map[string]map[string]*linkSock{}, linked: map[string]bool{}, linkers: map[string]*net.UnixConn{}, starting: map[string]bool{}, stopping: map[string]bool{}, groups: map[int]bool{}, stopped: make(chan struct{})}
+		linkSocks: map[string]map[string]*linkSock{}, linked: map[string]bool{}, linkers: map[string]*net.UnixConn{}, starting: map[string]bool{}, stopping: map[string]bool{}, groups: map[int]bool{}, stopped: make(chan struct{}),
+	}
 	if o.memOf != nil {
 		s.memOf = o.memOf
 	}
@@ -170,9 +174,9 @@ func New(o Options) (*Server, error) {
 		// Left running by a daemon from before lifelines: stopped
 		if m.Pid > 0 && alive(m.Pid) && control.Alive(m.Socket) {
 			o.Logf("machine %s: stopping what an earlier daemon left running (pid %d)", name, m.Pid)
-			syscall.Kill(m.Pid, syscall.SIGKILL)
+			_ = syscall.Kill(m.Pid, syscall.SIGKILL)
 		}
-		os.Remove(m.Socket)
+		_ = os.Remove(m.Socket)
 		delete(s.st.Machines, name)
 	}
 	for name, t := range s.st.Templates {
@@ -186,7 +190,7 @@ func New(o Options) (*Server, error) {
 			stopGroups([]int{t.Pid}, nil, func(int) bool { return control.Alive(t.Server) })
 		}
 		if t.SocketDir != "" {
-			os.RemoveAll(t.SocketDir)
+			_ = os.RemoveAll(t.SocketDir)
 		}
 		// A daemon without templates (--mode provider) keeps them as they are, for one with
 		if !o.Features.Templates {
@@ -260,50 +264,52 @@ func (s *Server) Serve(ctx context.Context) error {
 	s.quit = cancel
 	s.mu.Unlock()
 	sock := filepath.Join(s.o.Dir, "daemon.sock")
-	if alreadyServing(sock) {
+	if alreadyServing(sock) { //nolint:contextcheck // a one-second probe of the socket before serving, not cut short by ctx
 		return fmt.Errorf("a daemon is running already on %s", sock)
 	}
-	os.Remove(sock)
-	unix, err := net.Listen("unix", sock)
+	_ = os.Remove(sock)
+	unix, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", sock) //nolint:contextcheck // only the bind; ctx ending is what closes the listener, below
 	if err != nil {
 		return fmt.Errorf("%s: %w", sock, err)
 	}
-	os.Chmod(sock, 0o600)
+	_ = os.Chmod(sock, 0o600)
 	// No write timeout: events, attach and build logs stream for as long as they are watched
 	servers := []*http.Server{{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}}
 	listeners := []net.Listener{unix}
 	if s.o.Listen != "" {
 		if s.o.Token == "" {
-			unix.Close()
+			_ = unix.Close()
 			return errors.New("--listen needs a token (--token-file): the API runs commands on machines")
 		}
 		tls := s.o.TLSCert != "" || s.o.TLSKey != ""
 		if tls && (s.o.TLSCert == "" || s.o.TLSKey == "") {
-			unix.Close()
+			_ = unix.Close()
 			return errors.New("--tls-cert and --tls-key go together")
 		}
 		if !tls && !s.o.Insecure && !loopback(s.o.Listen) {
-			unix.Close()
+			_ = unix.Close()
 			return fmt.Errorf("--listen %s reaches other hosts: serve it over TLS (--tls-cert and --tls-key), or say --insecure-listen to send the token in the clear", s.o.Listen)
 		}
-		tcp, err := net.Listen("tcp", s.o.Listen)
+		tcp, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", s.o.Listen) //nolint:contextcheck // only the bind; ctx ending is what closes the listener, below
 		if err != nil {
-			unix.Close()
+			_ = unix.Close()
 			return err
 		}
 		if tls {
 			cert, err := cryptotls.LoadX509KeyPair(s.o.TLSCert, s.o.TLSKey)
 			if err != nil {
-				unix.Close()
-				tcp.Close()
+				_ = unix.Close()
+				_ = tcp.Close()
 				return fmt.Errorf("--tls-cert, --tls-key: %w", err)
 			}
 			tcp = cryptotls.NewListener(tcp, &cryptotls.Config{Certificates: []cryptotls.Certificate{cert}, MinVersion: cryptotls.VersionTLS12})
 		}
-		servers = append(servers, &http.Server{Handler: s.withToken(s.Handler()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		servers = append(servers, &http.Server{
+			Handler: s.withToken(s.Handler()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 			// (A request's body: a job's files, an upload, read as it comes; a slow sender is cut
 			// off rather than held forever)
-			ReadTimeout: 30 * time.Minute})
+			ReadTimeout: 30 * time.Minute,
+		})
 		listeners = append(listeners, tcp)
 		scheme := "http"
 		if tls {
@@ -315,7 +321,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	go s.reap(ctx)
 	go s.scaler(ctx)
 	go s.sampler(ctx)
-	go s.reviveTemplates()
+	go s.reviveTemplates() //nolint:contextcheck // templates woken again are the daemon's, stopped by stopAll, not by ctx
 	errs := make(chan error, len(servers))
 	for i, srv := range servers {
 		go func() { errs <- srv.Serve(listeners[i]) }()
@@ -326,38 +332,38 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	// No new connection; those open (a request to stop, waiting for it) are answered
 	for _, l := range listeners {
-		l.Close()
+		_ = l.Close()
 	}
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	s.mu.Lock()
 	for _, ls := range s.forwards {
 		for _, l := range ls {
-			l.Close()
+			_ = l.Close()
 		}
 	}
 	for _, mine := range s.linkSocks {
 		for _, ls := range mine {
-			ls.ln.Close()
+			_ = ls.ln.Close()
 		}
 	}
 	for _, c := range s.linkers {
-		c.Close()
+		_ = c.Close()
 	}
 	s.mu.Unlock()
 	s.svc.mu.Lock()
 	for _, ls := range s.svc.listeners {
 		for _, l := range ls {
-			l.Close()
+			_ = l.Close()
 		}
 	}
 	s.svc.mu.Unlock()
-	s.stopAll()
+	s.stopAll() //nolint:contextcheck // runs once ctx is done: it must not take it
 	close(s.stopped)
 	answered, done := context.WithTimeout(context.Background(), time.Second)
 	defer done()
 	for _, srv := range servers {
-		srv.Shutdown(answered)
-		srv.Close()
+		_ = srv.Shutdown(answered) //nolint:contextcheck // ctx is done by now: the second to answer what is open is a fresh one
+		_ = srv.Close()
 	}
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
@@ -392,9 +398,12 @@ func (s *Server) stopAll() {
 		}
 	}
 	s.mu.Unlock()
-	for _, svc := range keep {
-		for _, m := range s.replicas(svc.Name) {
-			s.stopReplica(svc, m, true)
+	for i := range keep {
+		svc := &keep[i]
+		replicas := s.replicas(svc.Name)
+		for j := range replicas {
+			m := &replicas[j]
+			s.stopReplica(*svc, *m, true)
 		}
 	}
 
@@ -439,12 +448,12 @@ func (s *Server) stopAll() {
 	s.mu.Lock()
 	for _, t := range s.st.Templates {
 		if t.SocketDir != "" {
-			os.RemoveAll(t.SocketDir)
+			_ = os.RemoveAll(t.SocketDir)
 		}
 		t.Pid, t.Server, t.SocketDir, t.Ready = 0, "", "", ""
 	}
 	for name, m := range s.st.Machines {
-		os.Remove(m.Socket)
+		_ = os.Remove(m.Socket)
 		delete(s.st.Machines, name)
 	}
 	s.save()
@@ -505,7 +514,7 @@ func stopGroups(groups, pids []int, ours func(pid int) bool) {
 	}
 	for _, p := range pids {
 		if alive(p) {
-			syscall.Kill(p, syscall.SIGTERM)
+			_ = syscall.Kill(p, syscall.SIGTERM)
 		}
 	}
 	left := func() bool {
@@ -514,12 +523,7 @@ func stopGroups(groups, pids []int, ours func(pid int) bool) {
 				return true
 			}
 		}
-		for _, p := range pids {
-			if alive(p) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(pids, alive)
 	}
 	for deadline := time.Now().Add(stopGrace); time.Now().Before(deadline) && left(); {
 		time.Sleep(50 * time.Millisecond)
@@ -536,17 +540,17 @@ func killNow(groups, pids []int, ours func(pid int) bool) {
 	}
 	for _, p := range pids {
 		if alive(p) {
-			syscall.Kill(p, syscall.SIGKILL)
+			_ = syscall.Kill(p, syscall.SIGKILL)
 		}
 	}
 }
 
 func alreadyServing(sock string) bool {
-	c, err := net.DialTimeout("unix", sock, time.Second)
+	c, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "unix", sock)
 	if err != nil {
 		return false
 	}
-	c.Close()
+	_ = c.Close()
 	return true
 }
 
@@ -607,7 +611,7 @@ type AddTemplate struct {
 }
 
 // AddTemplate restores a site once, in a fork server of its own, for machines to be forked from.
-func (s *Server) AddTemplate(req AddTemplate) (*Template, error) {
+func (s *Server) AddTemplate(req AddTemplate) (*Template, error) { //nolint:gocyclo // one request's validation and setup, step after step
 	var snap *Snapshot
 	if req.Snapshot != "" {
 		s.mu.Lock()
@@ -660,9 +664,9 @@ func (s *Server) AddTemplate(req AddTemplate) (*Template, error) {
 	if err := validName(name); err != nil {
 		return nil, errStatus(400, "%v", err)
 	}
-	max := req.MaxMachines
-	if max <= 0 {
-		max = 256
+	maxMachines := req.MaxMachines
+	if maxMachines <= 0 {
+		maxMachines = 256
 	}
 	switch req.Egress {
 	case "", "none", "internet", "private":
@@ -706,7 +710,7 @@ func (s *Server) AddTemplate(req AddTemplate) (*Template, error) {
 	}
 	t := &Template{
 		Name: name, Site: site, JobsRoot: filepath.Join(dir, "jobs"), Log: filepath.Join(dir, "log"),
-		MaxMachines: max, VM: s.o.VM, Idle: req.Idle, Labels: req.Labels, Started: time.Now(),
+		MaxMachines: maxMachines, VM: s.o.VM, Idle: req.Idle, Labels: req.Labels, Started: time.Now(),
 		AllowPrivate: req.AllowPrivate, Egress: req.Egress, Health: req.Health, Start: req.Start,
 		RestartApp: req.RestartApp,
 	}
@@ -722,7 +726,7 @@ func (s *Server) AddTemplate(req AddTemplate) (*Template, error) {
 			runs = defaultWarmRuns
 		}
 		if err := s.warm(t, req.Warm, runs); err != nil {
-			os.RemoveAll(dir)
+			_ = os.RemoveAll(dir)
 			return nil, err
 		}
 		t.Warm = req.Warm
@@ -734,7 +738,7 @@ func (s *Server) AddTemplate(req AddTemplate) (*Template, error) {
 	defer s.mu.Unlock()
 	if _, taken := s.st.Templates[name]; taken {
 		killGroup(t.Pid, syscall.SIGKILL)
-		os.RemoveAll(t.SocketDir)
+		_ = os.RemoveAll(t.SocketDir)
 		return nil, errStatus(409, "a template called %s exists", name)
 	}
 	s.st.Templates[name] = t
@@ -759,7 +763,7 @@ func (s *Server) warm(t *Template, cmds []string, runs int) error {
 	if err != nil {
 		return err
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }()
 	for i, c := range cmds {
 		if strings.TrimSpace(c) == "" {
 			return errStatus(400, "warm: command %d is empty", i+1)
@@ -771,21 +775,21 @@ func (s *Server) warm(t *Template, cmds []string, runs int) error {
 			if err != nil {
 				return err
 			}
-			args := []string{"run", t.Site, "--workspace", ws, "--cmd", c, "--timeout", fmt.Sprint(int(warmTimeout.Seconds())), "--egress", "none"}
+			args := []string{"run", t.Site, "--workspace", ws, "--cmd", c, "--timeout", strconv.Itoa(int(warmTimeout.Seconds())), "--egress", "none"}
 			if _, err := os.Stat(filepath.Join(t.Site, "system", "filesystem")); err != nil {
 				args = append(args, "--blobs", filepath.Join(filepath.Dir(t.Site), "blobs"))
 			}
 			fmt.Fprintf(log, "snowglobe: warm-up %d/%d: %s\n", n, runs, c)
-			cmd := exec.Command(s.o.VM, args...)
+			cmd := exec.CommandContext(context.Background(), s.o.VM, args...)
 			cmd.Stdout, cmd.Stderr = log, log
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			begun := time.Now()
 			if err := lifeline.Pass(cmd); err != nil {
-				os.RemoveAll(ws)
+				_ = os.RemoveAll(ws)
 				return err
 			}
 			err = runFor(cmd, warmTimeout+time.Minute)
-			os.RemoveAll(ws)
+			_ = os.RemoveAll(ws)
 			if err != nil {
 				return errStatus(422, "template %s: warm-up %q failed (%v): %s", t.Name, c, err, lastLines(t.Log, 3))
 			}
@@ -813,7 +817,7 @@ func (s *Server) startServer(t *Template) error {
 		return err
 	}
 	t.SocketDir, t.Server = sockDir, filepath.Join(sockDir, "_server.sock")
-	args := []string{"run", t.Site, "--serve", t.Server, "--jobs-root", t.JobsRoot, "--max-machines", fmt.Sprint(t.MaxMachines)}
+	args := []string{"run", t.Site, "--serve", t.Server, "--jobs-root", t.JobsRoot, "--max-machines", strconv.Itoa(t.MaxMachines)}
 	if t.AllowPrivate {
 		args = append(args, "--allow-private")
 	}
@@ -825,7 +829,7 @@ func (s *Server) startServer(t *Template) error {
 		snap, ok := s.st.Snapshots[t.Snapshot]
 		s.mu.Unlock()
 		if !ok {
-			os.RemoveAll(sockDir)
+			_ = os.RemoveAll(sockDir)
 			return errStatus(409, "template %s: its snapshot %s is gone", t.Name, t.Snapshot)
 		}
 		args = append(args, "--state", snap.Path)
@@ -836,13 +840,13 @@ func (s *Server) startServer(t *Template) error {
 	}
 	log, err := os.OpenFile(t.Log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		os.RemoveAll(sockDir)
+		_ = os.RemoveAll(sockDir)
 		return err
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }()
 	// Where this start's lines begin: the restore line is looked for after it
 	from, _ := log.Seek(0, io.SeekEnd)
-	cmd := exec.Command(s.o.VM, args...)
+	cmd := exec.CommandContext(context.Background(), s.o.VM, args...)
 	cmd.Stdout, cmd.Stderr = log, log
 	// A process group (and session) of its own, with its machines: they go together when the
 	// template is removed or the daemon stops, and a ctrl-c meant for the daemon doesn't reach
@@ -850,13 +854,13 @@ func (s *Server) startServer(t *Template) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// And they end with the daemon, however it ends: a crash closes their lifeline
 	if err := lifeline.Pass(cmd); err != nil {
-		os.RemoveAll(sockDir)
+		_ = os.RemoveAll(sockDir)
 		return err
 	}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		os.RemoveAll(sockDir)
+		_ = os.RemoveAll(sockDir)
 		return errStatus(503, "the daemon is stopping")
 	}
 	err = cmd.Start()
@@ -865,13 +869,13 @@ func (s *Server) startServer(t *Template) error {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		os.RemoveAll(sockDir)
+		_ = os.RemoveAll(sockDir)
 		return err
 	}
 	t.Pid = cmd.Process.Pid
 	exited := make(chan struct{})
 	go func() {
-		cmd.Wait()
+		_ = cmd.Wait()
 		s.mu.Lock()
 		delete(s.groups, t.Pid)
 		s.mu.Unlock()
@@ -884,13 +888,13 @@ func (s *Server) startServer(t *Template) error {
 		}
 		select {
 		case <-exited:
-			os.RemoveAll(sockDir)
+			_ = os.RemoveAll(sockDir)
 			return fmt.Errorf("template %s stopped while restoring: %s", t.Name, lastLines(t.Log, 5))
 		default:
 		}
 		if time.Now().After(deadline) {
 			killGroup(t.Pid, syscall.SIGKILL)
-			os.RemoveAll(sockDir)
+			_ = os.RemoveAll(sockDir)
 			return fmt.Errorf("template %s did not restore within %s: %s", t.Name, restoreTimeout, lastLines(t.Log, 5))
 		}
 	}
@@ -919,7 +923,7 @@ func (s *Server) RemoveTemplate(name string) error {
 	}
 	s.mu.Unlock()
 	for _, m := range machines {
-		s.RemoveMachine(m)
+		_ = s.RemoveMachine(m)
 	}
 	// The server's process group: the server and anything of it still running
 	// (No pid: a server that never started, or is starting again. kill(-0) would be this
@@ -930,8 +934,8 @@ func (s *Server) RemoveTemplate(name string) error {
 			killGroup(t.Pid, syscall.SIGKILL)
 		}
 	}
-	os.RemoveAll(t.SocketDir)
-	os.RemoveAll(filepath.Join(s.o.Dir, "templates", name))
+	_ = os.RemoveAll(t.SocketDir)
+	_ = os.RemoveAll(filepath.Join(s.o.Dir, "templates", name)) //nolint:gosec // G703: name is a template in the state, so it passed validName when it was added
 	s.mu.Lock()
 	delete(s.st.Templates, name)
 	s.sweepUploads()
@@ -973,7 +977,7 @@ func (s *Server) TemplatesLabelled(labels map[string]string) []Template {
 // TemplateJob runs one job on a fresh fork of a template, which ends with it. The fork is a
 // machine as far as the memory budget goes, and keeps its template awake while it runs.
 func (s *Server) TemplateJob(ctx context.Context, name string, req control.JobRequest) (*control.JobResult, error) {
-	t, done, err := s.awake(name)
+	t, done, err := s.awake(name) //nolint:contextcheck // waking the template outlives this job: other machines and jobs share it
 	if err != nil {
 		return nil, err
 	}
@@ -1122,7 +1126,7 @@ func (s *Server) runJob(ctx context.Context, sock, name string, req control.JobR
 	return r, nil
 }
 
-func (s *Server) up(req Up) (*Machine, error) {
+func (s *Server) up(req Up) (*Machine, error) { //nolint:gocyclo // a machine's start, each step undoing what came before it on failure
 	name := req.Name
 	if name == "" {
 		name = randomName(req.Template)
@@ -1221,14 +1225,16 @@ func (s *Server) up(req Up) (*Machine, error) {
 	}
 	spawned, err := control.SpawnWith(t.Server, name, control.SpawnOptions{State: state, Egress: req.Egress, Dir: dir})
 	if err != nil {
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		if strings.HasPrefix(err.Error(), "egress ") || strings.HasPrefix(err.Error(), "spawn: egress ") {
 			return nil, errStatus(400, "%v", err)
 		}
 		return nil, errStatus(409, "%v", err)
 	}
-	m := &Machine{Name: name, Template: t.Name, Pid: spawned.Pid, Socket: spawned.Socket, Ports: ports, Labels: req.Labels, Snapshot: req.Snapshot, Created: time.Now(),
-		Egress: req.Egress, Dir: dir, Health: req.Health}
+	m := &Machine{
+		Name: name, Template: t.Name, Pid: spawned.Pid, Socket: spawned.Socket, Ports: ports, Labels: req.Labels, Snapshot: req.Snapshot, Created: time.Now(),
+		Egress: req.Egress, Dir: dir, Health: req.Health,
+	}
 	if req.TTL > 0 {
 		expires := m.Created.Add(time.Duration(req.TTL))
 		m.Expires = &expires
@@ -1238,7 +1244,7 @@ func (s *Server) up(req Up) (*Machine, error) {
 	}
 	if err := s.forward(m); err != nil {
 		stop(m)
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		return nil, errStatus(400, "%v", err)
 	}
 	s.mu.Lock()
@@ -1285,7 +1291,7 @@ func (s *Server) startMachine(m *Machine, cmds []StartCommand) error {
 		what := fmt.Sprintf("start command %d of %d (%s)", i+1, len(cmds), firstLine(c.Cmd))
 		switch {
 		case err != nil:
-			return fmt.Errorf("%s: %v", what, err)
+			return fmt.Errorf("%s: %w", what, err)
 		case r.TimedOut || r.Status == nil:
 			return fmt.Errorf("%s ran past its time (%s): %s", what, limit, outputTail(r.Output))
 		case *r.Status != 0:
@@ -1342,11 +1348,11 @@ func (s *Server) takeDown(name string) (*Machine, error) {
 		return nil, errStatus(404, "no machine called %s", name)
 	}
 	for _, l := range ls {
-		l.Close()
+		_ = l.Close()
 	}
 	stop(m)
 	if m.Dir != "" {
-		os.RemoveAll(m.Dir)
+		_ = os.RemoveAll(m.Dir)
 	}
 	s.mu.Lock()
 	delete(s.st.Machines, name)
@@ -1362,12 +1368,12 @@ func (s *Server) takeDown(name string) (*Machine, error) {
 
 // stop ends a machine: asked, then made to.
 func stop(m *Machine) {
-	syscall.Kill(m.Pid, syscall.SIGTERM)
+	_ = syscall.Kill(m.Pid, syscall.SIGTERM)
 	for deadline := time.Now().Add(stopGrace); time.Now().Before(deadline) && control.Alive(m.Socket); {
 		time.Sleep(50 * time.Millisecond)
 	}
-	syscall.Kill(m.Pid, syscall.SIGKILL)
-	os.Remove(m.Socket)
+	_ = syscall.Kill(m.Pid, syscall.SIGKILL)
+	_ = os.Remove(m.Socket)
 }
 
 // Machines lists the machines with every label in labels, by name.
@@ -1417,10 +1423,10 @@ func (s *Server) Job(ctx context.Context, name string, req control.JobRequest) (
 func (s *Server) forward(m *Machine) error {
 	var ls []net.Listener
 	for i, p := range m.Ports {
-		l, err := net.Listen("tcp", net.JoinHostPort(p.IP, fmt.Sprint(p.Host)))
+		l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(p.IP, strconv.Itoa(p.Host)))
 		if err != nil {
 			for _, l := range ls {
-				l.Close()
+				_ = l.Close()
 			}
 			return fmt.Errorf("port %s: %w", p, err)
 		}
@@ -1444,28 +1450,28 @@ func (s *Server) forward(m *Machine) error {
 
 // splice connects a host connection to a guest port, each way until it ends.
 func splice(c net.Conn, sock string, guest int) {
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	g, err := control.Connect(sock, guest)
 	if err != nil {
 		return
 	}
-	defer g.Close()
+	defer func() { _ = g.Close() }()
 	done := make(chan struct{})
 	go func() {
-		io.Copy(g, c)
+		_, _ = io.Copy(g, c)
 		control.CloseWrite(g)
 		close(done)
 	}()
-	io.Copy(c, g)
+	_, _ = io.Copy(c, g)
 	if tc, ok := c.(*net.TCPConn); ok {
-		tc.CloseWrite()
+		_ = tc.CloseWrite()
 	}
 	<-done
 }
 
 // reap forgets machines that stopped and templates whose server did (with their machines). A
 // template a service runs on is kept, asleep: the service's next replica starts its server again.
-func (s *Server) reap(ctx context.Context) {
+func (s *Server) reap(ctx context.Context) { //nolint:gocognit // one sweep under the lock over dead machines, templates and what hangs off them
 	t := time.NewTicker(s.reapEvery)
 	defer t.Stop()
 	for {
@@ -1475,13 +1481,17 @@ func (s *Server) reap(ctx context.Context) {
 		case <-t.C:
 		}
 		var deadMachines, deadTemplates []string
-		for _, tm := range s.Templates() {
+		templates := s.Templates()
+		for j := range templates {
+			tm := &templates[j]
 			if !tm.Asleep && !alive(tm.Pid) {
 				deadTemplates = append(deadTemplates, tm.Name)
 			}
 		}
-		for _, m := range s.Machines(nil) {
-			if !control.Alive(m.Socket) {
+		machineList := s.Machines(nil)
+		for j := range machineList {
+			m := &machineList[j]
+			if !control.Alive(m.Socket) { //nolint:contextcheck // a sweep once started is finished, even as the daemon stops
 				deadMachines = append(deadMachines, m.Name)
 			}
 		}
@@ -1497,17 +1507,19 @@ func (s *Server) reap(ctx context.Context) {
 		// What each was: its supervisor (if any) starts it again as it was
 		gone := map[string]Machine{}
 		for _, n := range deadMachines {
-			if m, ok := s.st.Machines[n]; ok && !s.stopping[n] && !control.Alive(m.Socket) {
-				gone[n] = *m
-				for _, l := range s.forwards[n] {
-					l.Close()
-				}
-				delete(s.forwards, n)
-				delete(s.st.Machines, n)
-				syscall.Kill(m.Pid, syscall.SIGKILL)
-				os.Remove(m.Socket)
-				s.note("machine.stopped", "machine "+n, "stopped (its process is gone)")
+			m, ok := s.st.Machines[n]
+			if !ok || s.stopping[n] || control.Alive(m.Socket) { //nolint:contextcheck // a sweep once started is finished, even as the daemon stops
+				continue
 			}
+			gone[n] = *m
+			for _, l := range s.forwards[n] {
+				_ = l.Close()
+			}
+			delete(s.forwards, n)
+			delete(s.st.Machines, n)
+			_ = syscall.Kill(m.Pid, syscall.SIGKILL)
+			_ = os.Remove(m.Socket)
+			s.note("machine.stopped", "machine "+n, "stopped (its process is gone)")
 		}
 		for _, n := range deadTemplates {
 			t, ok := s.st.Templates[n]
@@ -1515,20 +1527,21 @@ func (s *Server) reap(ctx context.Context) {
 				continue
 			}
 			for mn, m := range s.st.Machines {
-				if m.Template == n {
-					gone[mn] = *m
-					for _, l := range s.forwards[mn] {
-						l.Close()
-					}
-					delete(s.forwards, mn)
-					delete(s.st.Machines, mn)
-					syscall.Kill(m.Pid, syscall.SIGKILL)
-					// Its link sockets and links go below, as a dead machine's do
-					deadMachines = append(deadMachines, mn)
+				if m.Template != n {
+					continue
 				}
+				gone[mn] = *m
+				for _, l := range s.forwards[mn] {
+					_ = l.Close()
+				}
+				delete(s.forwards, mn)
+				delete(s.st.Machines, mn)
+				_ = syscall.Kill(m.Pid, syscall.SIGKILL)
+				// Its link sockets and links go below, as a dead machine's do
+				deadMachines = append(deadMachines, mn)
 			}
 			killGroup(t.Pid, syscall.SIGKILL)
-			os.RemoveAll(t.SocketDir)
+			_ = os.RemoveAll(t.SocketDir)
 			var used []string
 			for _, svc := range s.st.Services {
 				if svc.Template == n {
@@ -1552,15 +1565,15 @@ func (s *Server) reap(ctx context.Context) {
 			}
 			s.unlinkMachine(n)
 			s.forget(n)
-			if m, ok := gone[n]; ok && s.ended(m) {
+			if m, ok := gone[n]; ok && s.ended(m) { //nolint:contextcheck // a sweep once started is finished, even as the daemon stops
 				// Its supervisor starts it again: its links stay
 				continue
 			}
-			s.dropLinks(KindMachine, n)
+			s.dropLinks(KindMachine, n) //nolint:contextcheck // a sweep once started is finished, even as the daemon stops
 		}
 		for _, n := range deadTemplates {
 			if !s.hasLocked(KindTemplate, n) {
-				s.dropLinks(KindTemplate, n)
+				s.dropLinks(KindTemplate, n) //nolint:contextcheck // a sweep once started is finished, even as the daemon stops
 			}
 		}
 	}
@@ -1618,20 +1631,22 @@ func (s *Server) SnapshotWith(machine, name string, labels map[string]string) (*
 	written := filepath.Join(staging, name+".zst")
 	saved, err := control.Save(m.Socket, written)
 	if err != nil {
-		os.Remove(written)
+		_ = os.Remove(written) //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
 		return nil, err
 	}
-	snap := &Snapshot{Name: name, Site: t.Site, Template: t.Name, Machine: machine, Path: filepath.Join(kept, name+".zst"),
-		Bytes: saved.Bytes, Ms: saved.Ms, Labels: labels, Created: time.Now()}
-	if err := os.Rename(written, snap.Path); err != nil {
-		os.Remove(written)
-		os.Remove(written + userState)
+	snap := &Snapshot{
+		Name: name, Site: t.Site, Template: t.Name, Machine: machine, Path: filepath.Join(kept, name+".zst"),
+		Bytes: saved.Bytes, Ms: saved.Ms, Labels: labels, Created: time.Now(),
+	}
+	if err := os.Rename(written, snap.Path); err != nil { //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
+		_ = os.Remove(written)             //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
+		_ = os.Remove(written + userState) //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
 		return nil, err
 	}
 	// A machine with no kernel: its program's process, saved beside it
-	if _, err := os.Stat(written + userState); err == nil {
-		if err := os.Rename(written+userState, snap.Path+userState); err != nil {
-			os.Remove(snap.Path)
+	if _, err := os.Stat(written + userState); err == nil { //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
+		if err := os.Rename(written+userState, snap.Path+userState); err != nil { //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
+			_ = os.Remove(snap.Path) //nolint:gosec // G703: name passed validName above, and the rest are the daemon's own directories
 			return nil, err
 		}
 	}
@@ -1680,8 +1695,8 @@ func (s *Server) RemoveSnapshot(name string) error {
 			return errStatus(409, "template %s is made of snapshot %s: remove it first", t.Name, name)
 		}
 	}
-	os.Remove(sn.Path)
-	os.Remove(sn.Path + userState)
+	_ = os.Remove(sn.Path)
+	_ = os.Remove(sn.Path + userState)
 	delete(s.st.Snapshots, name)
 	s.sweepUploads()
 	s.save()
@@ -1715,7 +1730,7 @@ func (s *Server) restorable(name string, t *Template) (string, error) {
 	}
 	if _, err := os.Stat(sn.Path + userState); err == nil {
 		if err := os.Link(sn.Path+userState, link+userState); err != nil {
-			os.Remove(link)
+			_ = os.Remove(link)
 			return "", err
 		}
 	}
@@ -1808,11 +1823,11 @@ func (s *Server) templateRoutes(mux Router) {
 			return
 		}
 		req.remote = IsRemote(r)
-		v, err := s.AddTemplate(req)
+		v, err := s.AddTemplate(req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("DELETE /v1/templates/{name}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveTemplate(r.PathValue("name")))
+		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveTemplate(r.PathValue("name"))) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 	})
 	mux.HandleFunc("PUT /v1/templates/{name}/health", s.serveSetHealth(KindTemplate))
 }
@@ -1829,7 +1844,7 @@ func (s *Server) machineRoutes(mux Router) {
 			return
 		}
 		req.remote = IsRemote(r)
-		v, err := s.Up(req)
+		v, err := s.Up(req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /v1/machines/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -1840,7 +1855,7 @@ func (s *Server) machineRoutes(mux Router) {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("DELETE /v1/machines/{name}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveMachine(r.PathValue("name")))
+		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveMachine(r.PathValue("name"))) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 	})
 	mux.HandleFunc("PUT /v1/machines/{name}/health", s.serveSetHealth(KindMachine))
 }
@@ -1903,7 +1918,7 @@ func (s *Server) supervisorRoutes(mux Router) {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("POST /v1/supervisors/{name}/restart", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.RestartSupervisor(r.PathValue("name")); err != nil {
+		if err := s.RestartSupervisor(r.PathValue("name")); err != nil { //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 			reply(w, nil, err)
 			return
 		}
@@ -1955,7 +1970,7 @@ func (s *Server) snapshotRoutes(mux Router) {
 			reply(w, nil, err)
 			return
 		}
-		v, err := s.SnapshotWith(r.PathValue("name"), req.Name, req.Labels)
+		v, err := s.SnapshotWith(r.PathValue("name"), req.Name, req.Labels) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
@@ -1976,7 +1991,7 @@ func (s *Server) serviceRoutes(mux Router) {
 			reply(w, nil, err)
 			return
 		}
-		v, err := s.AddService(req)
+		v, err := s.AddService(req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /v1/services/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -1993,7 +2008,7 @@ func (s *Server) serviceRoutes(mux Router) {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("DELETE /v1/services/{name}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveService(r.PathValue("name")))
+		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveService(r.PathValue("name"))) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 	})
 }
 
@@ -2006,15 +2021,14 @@ func decode(r *http.Request, v any) error {
 	}
 	// Read to its end: only then does the server watch the connection, and end the request's
 	// context when its client goes (a job is cancelled when its caller disconnects)
-	io.Copy(io.Discard, io.LimitReader(r.Body, maxBody))
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxBody))
 	return nil
 }
 
 // replyJob answers a job: one its machine couldn't run (a limit it can't enforce, say) is the
 // job's failure, answered 200 with a JobResult whose error says why; anything else as reply.
 func replyJob(w http.ResponseWriter, v *control.JobResult, err error) {
-	var je *control.JobError
-	if errors.As(err, &je) {
+	if je, ok := errors.AsType[*control.JobError](err); ok {
 		reply(w, &control.JobResult{Error: je.Msg}, nil)
 		return
 	}
@@ -2043,7 +2057,7 @@ func hasLabels(have, want map[string]string) bool {
 
 // fileBytes is what a file holds on disk (0 if there is none).
 func fileBytes(path string) int64 {
-	fi, err := os.Stat(path)
+	fi, err := os.Stat(path) //nolint:gosec // G703: only ever given paths the daemon keeps in its state
 	if err != nil {
 		return 0
 	}
@@ -2053,7 +2067,7 @@ func fileBytes(path string) int64 {
 // dirBytes is what the regular files under dir hold, not following links.
 func dirBytes(dir string) int64 {
 	var n int64
-	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if fi, err := d.Info(); err == nil {
 				n += fi.Size()
@@ -2068,10 +2082,10 @@ func reply(w http.ResponseWriter, v any, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(statusOf(err))
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 // withToken lets through only requests that bear the token.
@@ -2092,7 +2106,7 @@ func (s *Server) withToken(h http.Handler) http.Handler {
 // this daemon's own group, or every process it may signal.
 func killGroup(pid int, sig syscall.Signal) {
 	if pid > 1 {
-		syscall.Kill(-pid, sig)
+		_ = syscall.Kill(-pid, sig)
 	}
 }
 
@@ -2118,15 +2132,13 @@ func gone(pid int, d time.Duration) bool {
 	return !alive(pid)
 }
 
-func lineWith(path, s string) string { return lineWithFrom(path, 0, s) }
-
 func lineWithFrom(path string, from int64, s string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
-	f.Seek(from, io.SeekStart)
+	defer func() { _ = f.Close() }()
+	_, _ = f.Seek(from, io.SeekStart)
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		if strings.Contains(sc.Text(), s) {

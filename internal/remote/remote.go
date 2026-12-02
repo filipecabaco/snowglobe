@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -23,9 +24,10 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/filipecabaco/snowglobe/internal/netguard"
 	"github.com/filipecabaco/snowglobe/internal/rootfs"
-	"github.com/klauspost/compress/zstd"
 )
 
 // IsURL reports whether a run source is remote.
@@ -104,7 +106,7 @@ func Unpack(file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return unpackInto(f, abs, dir)
 }
 
@@ -137,11 +139,11 @@ func hold(v string) bool {
 	}
 	// Blocks only while a refresh removes it, and then it is gone
 	if syscall.Flock(int(f.Fd()), syscall.LOCK_SH) != nil {
-		f.Close()
+		_ = f.Close()
 		return false
 	}
 	if _, err := os.Stat(filepath.Join(v, "run.json")); err != nil {
-		f.Close()
+		_ = f.Close()
 		return false
 	}
 	heldMu.Lock()
@@ -200,7 +202,7 @@ func unpackInto(r io.Reader, name, dir string) (string, error) {
 		return "", err
 	}
 	if err := os.Rename(link, filepath.Join(dir, "current")); err != nil {
-		os.Remove(link)
+		_ = os.Remove(link)
 		return "", err
 	}
 	removeUnused(dir)
@@ -220,10 +222,10 @@ func removeUnused(dir string) {
 			continue
 		}
 		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
-			os.RemoveAll(v)
-			os.Remove(v + ".lock")
+			_ = os.RemoveAll(v)
+			_ = os.Remove(v + ".lock")
 		}
-		f.Close()
+		_ = f.Close()
 	}
 }
 
@@ -233,7 +235,7 @@ func fetchTarball(c *http.Client, source, dir string) (string, error) {
 	// Revalidate with whichever validator the server gave: CDNs send an ETag, plain file servers
 	// often only Last-Modified
 	etagFile, modifiedFile := filepath.Join(dir, ".etag"), filepath.Join(dir, ".last-modified")
-	req, err := http.NewRequest("GET", source, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, source, http.NoBody)
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +252,7 @@ func fetchTarball(c *http.Client, source, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotModified && ok {
 		fmt.Fprintf(os.Stderr, "using the cached copy of %s\n", source)
 		return cached, nil
@@ -266,9 +268,9 @@ func fetchTarball(c *http.Client, source, dir string) (string, error) {
 	// This build's validators, not an earlier one's
 	for file, value := range map[string]string{etagFile: resp.Header.Get("ETag"), modifiedFile: resp.Header.Get("Last-Modified")} {
 		if value == "" {
-			os.Remove(file)
+			_ = os.Remove(file)
 		} else {
-			writeBytes(file, []byte(value))
+			_ = writeBytes(file, []byte(value)) // a validator not saved only means the next fetch downloads again
 		}
 	}
 	return v, nil
@@ -288,7 +290,7 @@ func extract(r io.Reader, name, dir string) error {
 		if err != nil {
 			return err
 		}
-		defer gz.Close()
+		defer func() { _ = gz.Close() }()
 		r = gz
 	case strings.HasSuffix(p, ".zst"):
 		zr, err := zstd.NewReader(r)
@@ -339,7 +341,10 @@ var siteFiles = []struct {
 	path     string
 	optional bool
 }{
-	{"index.html", false}, {"system/filesystem.json", false}, {"system/state.bin.zst", false}, {"system/console.bin", true},
+	{"index.html", false},
+	{"system/filesystem.json", false},
+	{"system/state.bin.zst", false},
+	{"system/console.bin", true},
 	// The site's CA: with a network, the guest's HTTPS ends in the machine with it
 	{"system/tls.json", true},
 	// A site with no kernel: its program's process
@@ -362,13 +367,13 @@ func mirror(c *http.Client, source, dir string) error {
 	if err != nil {
 		return fmt.Errorf("%s doesn't look like a snowglobe site: %w", source, err)
 	}
-	if cached, err := os.ReadFile(filepath.Join(dir, "run.json")); err == nil && string(cached) == string(fresh) {
+	if cached, err := os.ReadFile(filepath.Join(dir, "run.json")); err == nil && bytes.Equal(cached, fresh) {
 		if _, err := os.Stat(filepath.Join(dir, ".complete")); err == nil {
 			fmt.Fprintf(os.Stderr, "using the cached copy of %s\n", source)
 			return nil
 		}
 	}
-	os.Remove(filepath.Join(dir, ".complete"))
+	_ = os.Remove(filepath.Join(dir, ".complete"))
 	fmt.Fprintf(os.Stderr, "fetching %s\n", source)
 
 	// The run.json just fetched, not another copy that may be of a newer build
@@ -380,7 +385,7 @@ func mirror(c *http.Client, source, dir string) error {
 		if err := fetchTo(c, site.ResolveReference(&url.URL{Path: f.path}).String(), target); err != nil {
 			if f.optional && errors.Is(err, errNotThere) {
 				// Not in this build: an earlier build's copy must not stay
-				os.Remove(target)
+				_ = os.Remove(target)
 				continue
 			}
 			return err
@@ -446,9 +451,7 @@ func fetchAll(c *http.Client, base *url.URL, dir string, names []string) error {
 	)
 	jobs := make(chan string)
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for name := range jobs {
 				err := fetchTo(c, base.ResolveReference(&url.URL{Path: name}).String(), filepath.Join(dir, name))
 				if err != nil {
@@ -458,7 +461,7 @@ func fetchAll(c *http.Client, base *url.URL, dir string, names []string) error {
 					fmt.Fprintf(os.Stderr, "\r  %d/%d files", n, len(names))
 				}
 			}
-		}()
+		})
 	}
 	for _, name := range names {
 		jobs <- name
@@ -529,12 +532,16 @@ var errNotThere = errors.New("not there")
 
 // open GETs u, its body read at most limit bytes.
 func open(c *http.Client, u string, limit int64) (io.ReadCloser, error) {
-	resp, err := c.Get(u)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%s: %s: %w", u, resp.Status, errNotThere)
 	}
 	return struct {
@@ -549,7 +556,7 @@ func get(c *http.Client, u string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	return io.ReadAll(body)
 }
 
@@ -559,7 +566,7 @@ func fetchTo(c *http.Client, u, target string) error {
 	if err != nil {
 		return err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	return writeFrom(target, body)
 }
 
@@ -602,7 +609,7 @@ func writeFrom(target string, r io.Reader) error {
 		err = os.Rename(f.Name(), target)
 	}
 	if err != nil {
-		os.Remove(f.Name())
+		_ = os.Remove(f.Name())
 	}
 	return err
 }
@@ -616,7 +623,7 @@ func writeFile(target string, r io.Reader) error {
 		return err
 	}
 	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()

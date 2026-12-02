@@ -49,7 +49,9 @@ type Edge struct {
 func (s *Server) Graph() Graph {
 	g := Graph{Nodes: []Node{}, Edges: []Edge{}}
 	id := func(kind, name string) string { return kind + ":" + name }
-	for _, t := range s.Templates() {
+	templates := s.Templates()
+	for i := range templates {
+		t := &templates[i]
 		state := "live"
 		if t.Asleep {
 			state = "asleep"
@@ -60,30 +62,42 @@ func (s *Server) Graph() Graph {
 			g.Edges = append(g.Edges, Edge{From: id("snapshot", t.Snapshot), To: id(KindTemplate, t.Name), Kind: "made"})
 		}
 	}
-	for _, sv := range s.Services() {
+	services := s.Services()
+	for i := range services {
+		sv := &services[i]
 		state := "live"
 		if len(sv.Replicas) == 0 {
 			state = "idle"
 		}
 		created := sv.Created
-		g.Nodes = append(g.Nodes, Node{ID: id(KindService, sv.Name), Kind: KindService, Name: sv.Name, State: state, Template: sv.Template,
-			Detail: fmt.Sprintf("%d of %d–%d replicas", len(sv.Replicas), sv.Min, sv.Max), Labels: sv.Labels, Since: &created})
+		g.Nodes = append(g.Nodes, Node{
+			ID: id(KindService, sv.Name), Kind: KindService, Name: sv.Name, State: state, Template: sv.Template,
+			Detail: fmt.Sprintf("%d of %d–%d replicas", len(sv.Replicas), sv.Min, sv.Max), Labels: sv.Labels, Since: &created,
+		})
 		g.Edges = append(g.Edges, Edge{From: id(KindTemplate, sv.Template), To: id(KindService, sv.Name), Kind: "serves"})
 	}
-	for _, m := range s.Machines(nil) {
+	machineList := s.Machines(nil)
+	for i := range machineList {
+		m := &machineList[i]
 		created := m.Created
-		g.Nodes = append(g.Nodes, Node{ID: id(KindMachine, m.Name), Kind: KindMachine, Name: m.Name, State: "live", Template: m.Template,
-			Labels: m.Labels, Since: &created})
+		g.Nodes = append(g.Nodes, Node{
+			ID: id(KindMachine, m.Name), Kind: KindMachine, Name: m.Name, State: "live", Template: m.Template,
+			Labels: m.Labels, Since: &created,
+		})
 		if svc := m.Labels[serviceLabel]; svc != "" {
 			g.Edges = append(g.Edges, Edge{From: id(KindService, svc), To: id(KindMachine, m.Name), Kind: "replica"})
 		} else {
 			g.Edges = append(g.Edges, Edge{From: id(KindTemplate, m.Template), To: id(KindMachine, m.Name), Kind: "fork"})
 		}
 	}
-	for _, sn := range s.Snapshots() {
+	snapshots := s.Snapshots()
+	for i := range snapshots {
+		sn := &snapshots[i]
 		created := sn.Created
-		g.Nodes = append(g.Nodes, Node{ID: id("snapshot", sn.Name), Kind: "snapshot", Name: sn.Name, State: "saved", Template: sn.Template,
-			Labels: sn.Labels, Since: &created})
+		g.Nodes = append(g.Nodes, Node{
+			ID: id("snapshot", sn.Name), Kind: "snapshot", Name: sn.Name, State: "saved", Template: sn.Template,
+			Labels: sn.Labels, Since: &created,
+		})
 		if s.hasLocked(KindMachine, sn.Machine) {
 			g.Edges = append(g.Edges, Edge{From: id(KindMachine, sn.Machine), To: id("snapshot", sn.Name), Kind: "saved"})
 		}
@@ -94,19 +108,24 @@ func (s *Server) Graph() Graph {
 		if p.Kind == KindService && p.Replicas == 0 || p.Kind == KindMachine && !p.Open {
 			state = "idle"
 		}
-		g.Nodes = append(g.Nodes, Node{ID: pid, Kind: "port", Name: fmt.Sprintf("%s:%d", p.IP, p.Host), State: state, Template: p.Template,
-			Detail: fmt.Sprintf("to %s %s:%d", p.Kind, p.Name, p.Guest)})
+		g.Nodes = append(g.Nodes, Node{
+			ID: pid, Kind: "port", Name: fmt.Sprintf("%s:%d", p.IP, p.Host), State: state, Template: p.Template,
+			Detail: fmt.Sprintf("to %s %s:%d", p.Kind, p.Name, p.Guest),
+		})
 		g.Edges = append(g.Edges, Edge{From: pid, To: id(p.Kind, p.Name), Kind: "port", Label: fmt.Sprintf("%d→%d", p.Host, p.Guest)})
 	}
 	machines := s.Machines(nil)
-	for _, l := range s.Links() {
+	links := s.Links()
+	for i := range links {
+		l := &links[i]
 		label := fmt.Sprintf("%s:%d", l.As, l.AsPort)
 		g.Edges = append(g.Edges, Edge{From: id(l.FromKind, l.From), To: id(l.ToKind, l.To), Kind: "link", Label: label, Link: l.Name})
 		// What each machine taking it reaches
 		var to []string
 		switch l.ToKind {
 		case KindTemplate:
-			for _, m := range machines {
+			for j := range machines {
+				m := &machines[j]
 				if m.Template == l.To && (l.Instance == "" || m.Labels[InstanceLabel] == l.Instance) {
 					to = append(to, id(KindMachine, m.Name))
 				}
@@ -114,8 +133,9 @@ func (s *Server) Graph() Graph {
 		default:
 			to = []string{id(l.ToKind, l.To)}
 		}
-		for _, m := range machines {
-			if !takes(&l, &m) {
+		for j := range machines {
+			m := &machines[j]
+			if !takes(l, m) {
 				continue
 			}
 			for _, t := range to {
@@ -126,7 +146,8 @@ func (s *Server) Graph() Graph {
 		}
 	}
 	// Fleets and instances, from labels
-	for i, n := range g.Nodes {
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
 		g.Nodes[i].Fleet = n.Labels["snowglobe.fleet"]
 		g.Nodes[i].Instance = n.Labels[InstanceLabel]
 	}

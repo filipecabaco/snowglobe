@@ -15,7 +15,7 @@ import (
 // packed/ is static/ as pack.go writes it: nothing missing, nothing stale, nothing extra
 func TestPackedIsStaticPacked(t *testing.T) {
 	want := map[string]bool{}
-	filepath.WalkDir("static", func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir("static", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -29,7 +29,7 @@ func TestPackedIsStaticPacked(t *testing.T) {
 		data, err := fs.ReadFile(packed, "packed/"+packedName)
 		if err != nil {
 			t.Errorf("%s isn't packed: run go generate ./internal/ui", name)
-			return nil
+			return nil //nolint:nilerr // reported above; the walk goes on to find every file missing
 		}
 		if strings.HasSuffix(packedName, ".gz") {
 			zr, err := gzip.NewReader(bytes.NewReader(data))
@@ -42,26 +42,30 @@ func TestPackedIsStaticPacked(t *testing.T) {
 			t.Errorf("packed/%s is stale: run go generate ./internal/ui", packedName)
 		}
 		return nil
-	})
-	fs.WalkDir(packed, "packed", func(path string, d fs.DirEntry, err error) error {
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.WalkDir(packed, "packed", func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && !want[strings.TrimPrefix(path, "packed/")] {
 			t.Errorf("%s is in packed/ but not static/: run go generate ./internal/ui", path)
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAssetsGoGzippedToBrowsersAndUnpackedToOthers(t *testing.T) {
 	s, ts := serve(t)
 	get := func(path, enc string) (*http.Response, string) {
-		req, _ := http.NewRequest("GET", ts.URL+path, nil)
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, http.NoBody)
 		req.Header.Set("Cookie", "snowglobe_ui="+s.Token)
 		req.Header.Set("Accept-Encoding", enc)
 		resp, err := http.DefaultTransport.RoundTrip(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(resp.Body)
 		return resp, string(body)
 	}
@@ -76,7 +80,7 @@ func TestAssetsGoGzippedToBrowsersAndUnpackedToOthers(t *testing.T) {
 	if resp, _ := get("/fonts/Switzer-Variable.woff2", "gzip"); resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("Content-Type") != "font/woff2" {
 		t.Errorf("a font: %v", resp.Header)
 	}
-	if resp, _ := get("/nope.js", "gzip"); resp.StatusCode != 404 {
+	if resp, _ := get("/nope.js", "gzip"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("missing: %d", resp.StatusCode)
 	}
 }

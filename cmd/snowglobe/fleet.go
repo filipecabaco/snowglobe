@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -121,11 +122,10 @@ func buildSite(dir, out, network string) error {
 	if network != "" {
 		args = append(args, "--network", network)
 	}
-	cmd := exec.Command(self, args...)
+	cmd := exec.CommandContext(context.Background(), self, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		var x *exec.ExitError
-		if errors.As(err, &x) {
+		if x, ok := errors.AsType[*exec.ExitError](err); ok {
 			return fmt.Errorf("snowglobe build %s exited %d", dir, x.ExitCode())
 		}
 		return err

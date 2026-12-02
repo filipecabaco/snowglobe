@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -36,12 +38,7 @@ type ApplyResult struct {
 }
 
 func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // Routes serves the fleets the daemon knows on its API, like compose projects:
@@ -63,7 +60,7 @@ func contains(list []string, s string) bool {
 // api is the daemon to apply through, for a request (one from another host gets a client that
 // says so, and is held to the daemon's policy); policy is that policy, for what the routes do
 // themselves: the fleet files they read, and the directories they build.
-func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, error), build Builder, policy daemon.Policy) {
+func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, error), build Builder, policy daemon.Policy) { //nolint:gocognit,gocyclo // the fleet routes, each a short handler sharing answer, read and the lock: splitting them apart adds plumbing, not clarity
 	var mu sync.Mutex
 	answer := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")
@@ -73,14 +70,14 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 				status = http.StatusNotFound
 			}
 			w.WriteHeader(status)
-			json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "result": v})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "result": v})
 			return
 		}
-		json.NewEncoder(w).Encode(v)
+		_ = json.NewEncoder(w).Encode(v)
 	}
 	read := func(r *http.Request, v any) error {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(v); err != nil {
-			return fmt.Errorf("request: %v", err)
+			return fmt.Errorf("request: %w", err)
 		}
 		return nil
 	}
@@ -161,7 +158,7 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 	mux.HandleFunc("GET /v1/fleets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		path, ok := reg.File(name)
-		v := FleetView{FleetInfo: daemon.FleetInfo{Name: name, File: path}}
+		v := FleetView{Name: name, File: path}
 		if !ok {
 			answer(w, v, nil)
 			return
@@ -209,7 +206,7 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 				return
 			}
 		}
-		if err := reg.Forget(name); err != nil && !(daemon.NotFound(err) && len(res.Log) > 0) {
+		if err := reg.Forget(name); err != nil && (!daemon.NotFound(err) || len(res.Log) == 0) {
 			answer(w, res, err)
 			return
 		}
@@ -276,7 +273,7 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 		if inst == "" {
 			// The next number not taken
 			for n := 2; ; n++ {
-				inst = fmt.Sprint(n)
+				inst = strconv.Itoa(n)
 				if !contains(have, inst) {
 					break
 				}

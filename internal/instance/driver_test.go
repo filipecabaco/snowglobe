@@ -23,11 +23,11 @@ func TestDriverArgsNative(t *testing.T) {
 	if len(docker) != 0 {
 		t.Errorf("docker flags for a native run: %v", docker)
 	}
-	want := []string{"--max-runtime", "90", "--stop-file", filepath.Join(dir, "stop"), "--log-dir", filepath.Join(dir, "logs/run")}
+	want := []string{"--max-runtime", "90", "--stop-file", filepath.Join(dir, "stop"), "--log-dir", filepath.Join(dir, "logs", "run")}
 	if !slices.Equal(vm, want) {
 		t.Errorf("got %v\nwant %v", vm, want)
 	}
-	if st, err := os.Stat(filepath.Join(dir, "logs/run")); err != nil || !st.IsDir() {
+	if st, err := os.Stat(filepath.Join(dir, "logs", "run")); err != nil || !st.IsDir() {
 		t.Error("the log directory wasn't made")
 	}
 	// Fractions of a second survive
@@ -89,7 +89,7 @@ func fakeInstance(t *testing.T, honours bool) (*nativeState, string, chan error)
 	// Reaped here, as init reaps a detached instance: a zombie still counts as alive
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
-	t.Cleanup(func() { cmd.Process.Kill() })
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	return &nativeState{Pid: cmd.Process.Pid, StopFile: stop}, dir, exited
 }
 
@@ -143,15 +143,15 @@ func TestAJobOnAStoppingInstanceSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	go func() {
 		c, err := l.Accept()
 		if err != nil {
 			return
 		}
 		// Reads the job, then the process exits without answering
-		bufio.NewReader(c).ReadBytes('\n')
-		c.Close()
+		_, _ = bufio.NewReader(c).ReadBytes('\n')
+		_ = c.Close()
 	}()
 	if err := writeState(inst, nativeState{Pid: os.Getpid(), Socket: sock}); err != nil {
 		t.Fatal(err)

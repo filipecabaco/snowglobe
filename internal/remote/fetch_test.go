@@ -32,9 +32,13 @@ func tarOf(t *testing.T, files map[string]string) []byte {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
-		tw.Write([]byte(data))
+		if _, err := tw.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	tw.WriteHeader(&tar.Header{Name: "system/", Mode: 0o755, Typeflag: tar.TypeDir})
+	if err := tw.WriteHeader(&tar.Header{Name: "system/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+		t.Fatal(err)
+	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +49,9 @@ func gzipped(t *testing.T, data []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
-	gz.Write(data)
+	if _, err := gz.Write(data); err != nil {
+		t.Fatal(err)
+	}
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -54,17 +60,18 @@ func gzipped(t *testing.T, data []byte) []byte {
 
 // warmPack is a warm pack of blobs, in the order given.
 func warmPack(names []string, blobs []string) []byte {
-	index := "["
+	var index strings.Builder
+	index.WriteString("[")
 	for i, name := range names {
 		if i > 0 {
-			index += ","
+			index.WriteString(",")
 		}
-		index += `["` + name + `",1,` + strconv.Itoa(len(blobs[i])) + `]`
+		index.WriteString(`["` + name + `",1,` + strconv.Itoa(len(blobs[i])) + `]`)
 	}
-	index += "]"
+	index.WriteString("]")
 	var pack bytes.Buffer
-	binary.Write(&pack, binary.LittleEndian, uint32(len(index)))
-	pack.WriteString(index)
+	_ = binary.Write(&pack, binary.LittleEndian, uint32(index.Len())) // a bytes.Buffer takes every write
+	pack.WriteString(index.String())
 	for _, b := range blobs {
 		pack.WriteString(b)
 	}
@@ -86,7 +93,7 @@ func TestFetchATarballURLWithAQueryUnpacksAndRevalidatesIt(t *testing.T) {
 		}
 		w.Header().Set("ETag", `"v1"`)
 		w.Header().Set("Last-Modified", "Mon, 02 Nov 2026 10:00:00 GMT")
-		w.Write(archive)
+		_, _ = w.Write(archive)
 	}))
 	defer srv.Close()
 
@@ -119,9 +126,9 @@ func TestFetchATarballFails(t *testing.T) {
 		case "/missing.tar.gz":
 			http.NotFound(w, r)
 		case "/plain.tar.gz":
-			w.Write(notASite)
+			_, _ = w.Write(notASite)
 		default:
-			w.Write([]byte("this is not gzip at all"))
+			_, _ = w.Write([]byte("this is not gzip at all"))
 		}
 	}))
 	defer srv.Close()
@@ -140,10 +147,16 @@ func TestUnpackALocalTarballOnce(t *testing.T) {
 	cacheHome(t)
 	var zst bytes.Buffer
 	zw, _ := zstd.NewWriter(&zst)
-	zw.Write(tarOf(t, map[string]string{"run.json": "{}", "index.html": "page"}))
-	zw.Close()
+	if _, err := zw.Write(tarOf(t, map[string]string{"run.json": "{}", "index.html": "page"})); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(t.TempDir(), "site.tar.zst")
-	os.WriteFile(file, zst.Bytes(), 0o644)
+	if err := os.WriteFile(file, zst.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	dir, err := Unpack(file)
 	if err != nil {
@@ -153,7 +166,9 @@ func TestUnpackALocalTarballOnce(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	// Unchanged, it is used as unpacked
-	os.WriteFile(filepath.Join(dir, "index.html"), []byte("cached"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("cached"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if again, err := Unpack(file); err != nil || again != dir {
 		t.Fatalf("%s, %v", again, err)
 	}
@@ -185,7 +200,7 @@ func newSiteServer(t *testing.T, files map[string]string) *siteServer {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write([]byte(data))
+		_, _ = w.Write([]byte(data))
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -292,10 +307,14 @@ func TestMirrorRefusesBlobNamesWithAPath(t *testing.T) {
 func TestUnpackWarmRefusesBadPacks(t *testing.T) {
 	short := []byte{1, 0}
 	var bigIndex bytes.Buffer
-	binary.Write(&bigIndex, binary.LittleEndian, uint32(100))
+	if err := binary.Write(&bigIndex, binary.LittleEndian, uint32(100)); err != nil {
+		t.Fatal(err)
+	}
 	withIndex := func(index string, tail string) []byte {
 		var b bytes.Buffer
-		binary.Write(&b, binary.LittleEndian, uint32(len(index)))
+		if err := binary.Write(&b, binary.LittleEndian, uint32(len(index))); err != nil {
+			t.Fatal(err)
+		}
 		b.WriteString(index + tail)
 		return b.Bytes()
 	}

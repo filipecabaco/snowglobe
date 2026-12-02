@@ -60,12 +60,26 @@ func TestAProviderAnswersBuildsOnly(t *testing.T) {
 	d, _ := providerDaemon(t, Options{})
 	defer d.stop(t)
 	for _, r := range []struct{ method, path string }{
-		{"GET", "/v1/templates"}, {"POST", "/v1/templates"}, {"DELETE", "/v1/templates/x"}, {"POST", "/v1/sites"},
-		{"GET", "/v1/machines"}, {"POST", "/v1/machines"}, {"GET", "/v1/machines/m/attach"},
-		{"POST", "/v1/machines/m/jobs"}, {"POST", "/v1/templates/t/jobs"}, {"POST", "/v1/services/s/jobs"},
-		{"GET", "/v1/snapshots"}, {"POST", "/v1/machines/m/snapshots"}, {"GET", "/v1/services"},
-		{"GET", "/v1/links"}, {"GET", "/v1/graph"}, {"GET", "/v1/ports"}, {"POST", "/v1/runs"},
-		{"GET", "/v1/events"}, {"GET", "/v1/metrics"}, {"GET", "/metrics"},
+		{"GET", "/v1/templates"},
+		{"POST", "/v1/templates"},
+		{"DELETE", "/v1/templates/x"},
+		{"POST", "/v1/sites"},
+		{"GET", "/v1/machines"},
+		{"POST", "/v1/machines"},
+		{"GET", "/v1/machines/m/attach"},
+		{"POST", "/v1/machines/m/jobs"},
+		{"POST", "/v1/templates/t/jobs"},
+		{"POST", "/v1/services/s/jobs"},
+		{"GET", "/v1/snapshots"},
+		{"POST", "/v1/machines/m/snapshots"},
+		{"GET", "/v1/services"},
+		{"GET", "/v1/links"},
+		{"GET", "/v1/graph"},
+		{"GET", "/v1/ports"},
+		{"POST", "/v1/runs"},
+		{"GET", "/v1/events"},
+		{"GET", "/v1/metrics"},
+		{"GET", "/metrics"},
 	} {
 		err := d.c.call(r.method, r.path, nil, nil)
 		mode, off := Disabled(err)
@@ -140,8 +154,12 @@ func TestAProviderBuildIsAnArtifactBuiltOnce(t *testing.T) {
 	// Other options, other keys
 	keys := map[string]bool{b.Key: true, linux.Key: true}
 	for _, req := range []BuildRequest{
-		{Source: "example.com/app:1", CPUs: 2}, {Source: "example.com/app:1", Memory: 256}, {Source: "example.com/app:1", Network: "fetch"},
-		{Source: "example.com/other:1"}, {Dockerfile: "FROM alpine\n"}, {Dockerfile: "FROM alpine:3\n"},
+		{Source: "example.com/app:1", CPUs: 2},
+		{Source: "example.com/app:1", Memory: 256},
+		{Source: "example.com/app:1", Network: "fetch"},
+		{Source: "example.com/other:1"},
+		{Dockerfile: "FROM alpine\n"},
+		{Dockerfile: "FROM alpine:3\n"},
 	} {
 		nb, err := d.c.StartBuild(req)
 		if err != nil {
@@ -194,13 +212,13 @@ func TestABuildRunningIsJoinedAndAFailedOneIsNotKept(t *testing.T) {
 		t.Errorf("%d builds", len(bs))
 	}
 	// Cancelled, it isn't what the next one gets
-	d.c.RemoveBuild(slow.ID)
+	_ = d.c.RemoveBuild(slow.ID)
 	waitBuild(t, d, slow.ID)
 	next, _ := d.c.StartBuild(BuildRequest{Source: "example.com/slow:1"})
 	if next.ID == slow.ID {
 		t.Error("a cancelled build joined")
 	}
-	d.c.RemoveBuild(next.ID)
+	_ = d.c.RemoveBuild(next.ID)
 	waitBuild(t, d, next.ID)
 
 	bad, _ := d.c.StartBuild(BuildRequest{Source: "example.com/fail:1"})
@@ -286,7 +304,7 @@ func TestAnArtifactDownloadsWithItsDigest(t *testing.T) {
 	b = waitBuild(t, d, b.ID)
 	hc := d.c.http
 	get := func(query string, header ...string) (*http.Response, []byte) {
-		req, _ := http.NewRequest("GET", d.c.base+"/v1/builds/"+b.ID+"/artifact"+query, nil)
+		req, _ := http.NewRequest(http.MethodGet, d.c.base+"/v1/builds/"+b.ID+"/artifact"+query, http.NoBody)
 		for i := 0; i+1 < len(header); i += 2 {
 			req.Header.Set(header[i], header[i+1])
 		}
@@ -294,7 +312,7 @@ func TestAnArtifactDownloadsWithItsDigest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		data, _ := io.ReadAll(resp.Body)
 		return resp, data
 	}
@@ -302,7 +320,7 @@ func TestAnArtifactDownloadsWithItsDigest(t *testing.T) {
 	sum := sha256.Sum256(data)
 	hexSum := hex.EncodeToString(sum[:])
 	h := resp.Header
-	if resp.StatusCode != 200 || hexSum != b.Artifact.SHA256 || int64(len(data)) != b.Artifact.Bytes ||
+	if resp.StatusCode != http.StatusOK || hexSum != b.Artifact.SHA256 || int64(len(data)) != b.Artifact.Bytes ||
 		h.Get("Content-Type") != "application/zstd" || h.Get("Content-Length") != strconv.Itoa(len(data)) ||
 		h.Get("Content-Disposition") != `attachment; filename="app.tar.zst"` || h.Get("ETag") != `"`+hexSum+`"` ||
 		h.Get("Digest") != "sha-256="+base64.StdEncoding.EncodeToString(sum[:]) || !strings.Contains(h.Get("Cache-Control"), "immutable") {
@@ -313,17 +331,17 @@ func TestAnArtifactDownloadsWithItsDigest(t *testing.T) {
 		t.Errorf("in it: %v", files)
 	}
 	// Asked again by its ETag: not again
-	if resp, _ := get("", "If-None-Match", `"`+hexSum+`"`); resp.StatusCode != 304 {
+	if resp, _ := get("", "If-None-Match", `"`+hexSum+`"`); resp.StatusCode != http.StatusNotModified {
 		t.Errorf("if none match: %d", resp.StatusCode)
 	}
 	// A part of it, to resume
-	if resp, part := get("", "Range", "bytes=2-5"); resp.StatusCode != 206 || !bytes.Equal(part, data[2:6]) {
+	if resp, part := get("", "Range", "bytes=2-5"); resp.StatusCode != http.StatusPartialContent || !bytes.Equal(part, data[2:6]) {
 		t.Errorf("a range: %d", resp.StatusCode)
 	}
 	// As a .tar.gz: made once, the same tar
 	resp, gz := get("?format=gz")
 	gsum := sha256.Sum256(gz)
-	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/gzip" || resp.Header.Get("ETag") != `"`+hex.EncodeToString(gsum[:])+`"` ||
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/gzip" || resp.Header.Get("ETag") != `"`+hex.EncodeToString(gsum[:])+`"` ||
 		resp.Header.Get("Content-Disposition") != `attachment; filename="app.tar.gz"` {
 		t.Errorf("gz: %d %v", resp.StatusCode, resp.Header)
 	}
@@ -337,7 +355,7 @@ func TestAnArtifactDownloadsWithItsDigest(t *testing.T) {
 	if cur, _ := d.c.Build(b.ID); cur.Artifact.GzSHA256 != hex.EncodeToString(gsum[:]) {
 		t.Errorf("%+v", cur.Artifact)
 	}
-	if resp, _ := get("?format=rar"); resp.StatusCode != 400 {
+	if resp, _ := get("?format=rar"); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("rar: %d", resp.StatusCode)
 	}
 	// The client's download: checked, and whole
@@ -387,12 +405,24 @@ func TestABuildContextIsUploadedWhole(t *testing.T) {
 	d, _ := providerDaemon(t, Options{MaxContext: 1 << 20})
 	defer d.stop(t)
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "app", "lib"), 0o755)
-	os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\nCOPY app /app\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "app", "run.sh"), []byte("#!/bin/sh\necho hi\n"), 0o755)
-	os.WriteFile(filepath.Join(dir, "app", "lib", "data"), []byte("data"), 0o600)
-	os.Symlink("run.sh", filepath.Join(dir, "app", "start"))
-	os.Symlink("../Dockerfile", filepath.Join(dir, "app", "df"))
+	if err := os.MkdirAll(filepath.Join(dir, "app", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\nCOPY app /app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app", "run.sh"), []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app", "lib", "data"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("run.sh", filepath.Join(dir, "app", "start")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../Dockerfile", filepath.Join(dir, "app", "df")); err != nil {
+		t.Fatal(err)
+	}
 	up, err := d.c.UploadContext(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -411,9 +441,13 @@ func TestABuildContextIsUploadedWhole(t *testing.T) {
 	}
 	// The same tree again, touched: the same digest; changed: another
 	now := time.Now().Add(time.Hour)
-	os.Chtimes(filepath.Join(dir, "app", "run.sh"), now, now)
+	if err := os.Chtimes(filepath.Join(dir, "app", "run.sh"), now, now); err != nil {
+		t.Fatal(err)
+	}
 	up2, _ := d.c.UploadContext(dir)
-	os.Chmod(filepath.Join(dir, "app", "run.sh"), 0o644)
+	if err := os.Chmod(filepath.Join(dir, "app", "run.sh"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	up3, _ := d.c.UploadContext(dir)
 	if up2.Digest != up.Digest || up3.Digest == up.Digest || up2.Context == up.Context {
 		t.Errorf("digests %s %s %s", up.Digest, up2.Digest, up3.Digest)
@@ -473,8 +507,8 @@ func TestABuildContextStaysInItsDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != 400 && resp.StatusCode != 413 {
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusRequestEntityTooLarge {
 			t.Errorf("%s: %d %s", name, resp.StatusCode, data)
 		}
 	}
@@ -489,7 +523,7 @@ func TestABuildContextStaysInItsDirectory(t *testing.T) {
 	ok := []entry{dockerfile, {name: "a/", dir: true}, {name: "a/f", body: "f"}, {name: "a/l", link: "f"}, {name: "top", link: "a/f"}, {name: "h", hard: "a/f"}}
 	resp, _ := d.c.http.Post(d.c.base+"/v1/contexts", "application/x-tar", bytes.NewReader(tarOf(t, ok)))
 	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("%d %s", resp.StatusCode, data)
 	}
 }
@@ -511,14 +545,16 @@ func TestAProviderHoldsRemoteRequestsToItsPolicy(t *testing.T) {
 	reg := &registry{digests: map[string]string{}}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
-	l.Close()
-	d := startDaemon(t, shortTemp(t), Options{Listen: addr, Token: "0123456789abcdef", Features: modes["provider"], Snowglobe: self,
-		dockerThere: func() bool { return true }, resolveImage: reg.resolve})
+	_ = l.Close()
+	d := startDaemon(t, shortTemp(t), Options{
+		Listen: addr, Token: "0123456789abcdef", Features: modes["provider"], Snowglobe: self,
+		dockerThere: func() bool { return true }, resolveImage: reg.resolve,
+	})
 	defer d.stop(t)
 	waitFor(t, func() bool {
 		c, err := net.Dial("tcp", addr)
 		if err == nil {
-			c.Close()
+			_ = c.Close()
 		}
 		return err == nil
 	})
@@ -539,7 +575,9 @@ func TestAProviderHoldsRemoteRequestsToItsPolicy(t *testing.T) {
 	}
 	// What it is for: a context it sends, and an image of a public registry
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	up, err := c.UploadContext(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -590,10 +628,10 @@ func tarOf(t *testing.T, entries []entry) []byte {
 			t.Fatal(err)
 		}
 		if h.Size > 0 {
-			tw.Write([]byte(e.body))
+			_, _ = tw.Write([]byte(e.body))
 		}
 	}
-	tw.Close()
+	_ = tw.Close()
 	return b.Bytes()
 }
 

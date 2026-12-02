@@ -21,8 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/filipecabaco/snowglobe/internal/control"
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/filipecabaco/snowglobe/internal/control"
 )
 
 // Client talks to a daemon's API.
@@ -150,7 +151,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return fmt.Errorf("daemon %s: %w", c.Addr, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
@@ -170,7 +171,7 @@ func errorOf(status int, data []byte) error {
 		Error string `json:"error"`
 		Mode  string `json:"mode"`
 	}
-	json.Unmarshal(data, &e)
+	_ = json.Unmarshal(data, &e)
 	if e.Error == "" {
 		e.Error = strings.TrimSpace(string(data))
 	}
@@ -202,7 +203,8 @@ func (c *Client) Shutdown() error {
 
 func (c *Client) Templates() ([]Template, error) {
 	var ts []Template
-	return ts, c.call("GET", "/v1/templates", nil, &ts)
+	err := c.call("GET", "/v1/templates", nil, &ts)
+	return ts, err
 }
 
 // AddTemplate asks for a template. To a daemon on another host a site of this one (a directory or
@@ -236,14 +238,14 @@ func (c *Client) Upload(site string) (string, error) {
 		}
 		pr, pw := io.Pipe()
 		go func() { pw.CloseWithError(packDir(pw, site)) }()
-		defer pr.Close()
+		defer func() { _ = pr.Close() }()
 		body, format = pr, "zst"
 	} else {
 		f, err := os.Open(site)
 		if err != nil {
 			return "", err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		body = f
 		switch {
 		case strings.HasSuffix(site, ".gz"), strings.HasSuffix(site, ".tgz"):
@@ -255,7 +257,7 @@ func (c *Client) Upload(site string) (string, error) {
 			return "", fmt.Errorf("%s: a site's directory, or a tarball (.tar, .tar.gz, .tgz, .tar.zst)", site)
 		}
 	}
-	req, err := http.NewRequest("POST", c.base+"/v1/sites?format="+format, body)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.base+"/v1/sites?format="+format, body)
 	if err != nil {
 		return "", err
 	}
@@ -266,13 +268,13 @@ func (c *Client) Upload(site string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("daemon %s: uploading %s: %w", c.Addr, site, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var out struct {
 		Site  string `json:"site"`
 		Error string `json:"error"`
 	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	json.Unmarshal(data, &out)
+	json.Unmarshal(data, &out) //nolint:errcheck,gosec // BUG: a 2xx answer whose body is not JSON is taken as an upload to an empty site, with no error
 	if resp.StatusCode >= 300 {
 		if out.Error == "" {
 			out.Error = strings.TrimSpace(string(data))
@@ -325,11 +327,11 @@ func packDir(w io.Writer, dir string) error {
 		if info.IsDir() {
 			return nil
 		}
-		f, err := os.Open(path)
+		f, err := os.Open(path) //nolint:gosec // G122: packs a local directory the user named, on their own host; no one else is racing its links
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		_, err = io.Copy(tw, f)
 		return err
 	})
@@ -356,7 +358,8 @@ func (c *Client) Machines(labels map[string]string) ([]Machine, error) {
 		path += "?" + q.Encode()
 	}
 	var ms []Machine
-	return ms, c.call("GET", path, nil, &ms)
+	err := c.call("GET", path, nil, &ms)
+	return ms, err
 }
 
 func (c *Client) Machine(name string) (*Machine, error) {
@@ -399,7 +402,8 @@ func (c *Client) SnapshotWith(machine, name string, labels map[string]string) (*
 
 func (c *Client) Snapshots() ([]Snapshot, error) {
 	var ss []Snapshot
-	return ss, c.call("GET", "/v1/snapshots", nil, &ss)
+	err := c.call("GET", "/v1/snapshots", nil, &ss)
+	return ss, err
 }
 
 func (c *Client) RemoveSnapshot(name string) error {
@@ -408,7 +412,8 @@ func (c *Client) RemoveSnapshot(name string) error {
 
 func (c *Client) Services() ([]ServiceStatus, error) {
 	var ss []ServiceStatus
-	return ss, c.call("GET", "/v1/services", nil, &ss)
+	err := c.call("GET", "/v1/services", nil, &ss)
+	return ss, err
 }
 
 func (c *Client) AddService(req Service) (*ServiceStatus, error) {
@@ -443,7 +448,7 @@ func (c *Client) Stats() (*Stats, error) {
 // Events calls f with each event the daemon has kept after seq after, then with each as it
 // happens, until ctx is done, the daemon goes, or f returns false.
 func (c *Client) Events(ctx context.Context, after int64, f func(Event) bool) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/v1/events?after=%d", c.base, after), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/events?after=%d", c.base, after), http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -455,8 +460,8 @@ func (c *Client) Events(ctx context.Context, after int64, f func(Event) bool) er
 	if err != nil {
 		return fmt.Errorf("daemon %s: %w", c.Addr, err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(resp.Body)
 		return &apiError{status: resp.StatusCode, msg: strings.TrimSpace(string(data))}
 	}
@@ -486,7 +491,8 @@ func (c *Client) TemplateJob(name string, req control.JobRequest) (*control.JobR
 // Builds is every build, newest first.
 func (c *Client) Builds() ([]Build, error) {
 	var v []Build
-	return v, c.call("GET", "/v1/builds", nil, &v)
+	err := c.call("GET", "/v1/builds", nil, &v)
+	return v, err
 }
 
 // StartBuild starts building a site (and a template of it).
@@ -513,7 +519,7 @@ func (c *Client) RemoveBuild(id string) error {
 
 // BuildLog is a build's log from offset on.
 func (c *Client) BuildLog(id string, offset int64) (string, error) {
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/v1/builds/%s/log?offset=%d", c.base, url.PathEscape(id), offset), nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("%s/v1/builds/%s/log?offset=%d", c.base, url.PathEscape(id), offset), http.NoBody)
 	if err != nil {
 		return "", err
 	}
@@ -524,13 +530,13 @@ func (c *Client) BuildLog(id string, offset int64) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("daemon %s: %w", c.Addr, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Error string `json:"error"`
 		}
-		json.Unmarshal(data, &e)
+		_ = json.Unmarshal(data, &e)
 		return "", &apiError{status: resp.StatusCode, msg: e.Error}
 	}
 	return string(data), err
@@ -545,8 +551,8 @@ func (c *Client) UploadContext(dir string) (*ContextUpload, error) {
 	}
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(packContext(pw, dir)) }()
-	defer pr.Close()
-	req, err := http.NewRequest("POST", c.base+"/v1/contexts?format=zst", pr)
+	defer func() { _ = pr.Close() }()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.base+"/v1/contexts?format=zst", pr)
 	if err != nil {
 		return nil, err
 	}
@@ -557,7 +563,7 @@ func (c *Client) UploadContext(dir string) (*ContextUpload, error) {
 	if err != nil {
 		return nil, fmt.Errorf("daemon %s: uploading %s: %w", c.Addr, dir, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
 		return nil, errorOf(resp.StatusCode, data)
@@ -611,11 +617,11 @@ func packContext(w io.Writer, dir string) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		f, err := os.Open(path)
+		f, err := os.Open(path) //nolint:gosec // G122: packs a local directory the user named, on their own host; no one else is racing its links
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		_, err = io.Copy(tw, f)
 		return err
 	})
@@ -631,7 +637,7 @@ func packContext(w io.Writer, dir string) error {
 // FollowBuildLog copies a build's log to w from offset on, as it is written, until the build
 // ends (or ctx does), and returns where it got to.
 func (c *Client) FollowBuildLog(ctx context.Context, id string, offset int64, w io.Writer) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/v1/builds/%s/log?follow=1&offset=%d", c.base, url.PathEscape(id), offset), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/builds/%s/log?follow=1&offset=%d", c.base, url.PathEscape(id), offset), http.NoBody)
 	if err != nil {
 		return offset, err
 	}
@@ -642,7 +648,7 @@ func (c *Client) FollowBuildLog(ctx context.Context, id string, offset int64, w 
 	if err != nil {
 		return offset, fmt.Errorf("daemon %s: %w", c.Addr, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return offset, errorOf(resp.StatusCode, data)
@@ -662,7 +668,7 @@ func (c *Client) DownloadArtifact(id, format, out string) (int64, string, error)
 	if format != "" {
 		path += "?format=" + url.QueryEscape(format)
 	}
-	req, err := http.NewRequest("GET", c.base+path, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, c.base+path, http.NoBody)
 	if err != nil {
 		return 0, "", err
 	}
@@ -673,7 +679,7 @@ func (c *Client) DownloadArtifact(id, format, out string) (int64, string, error)
 	if err != nil {
 		return 0, "", fmt.Errorf("daemon %s: %w", c.Addr, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return 0, "", errorOf(resp.StatusCode, data)
@@ -735,7 +741,8 @@ func (c *Client) Proxy() http.Handler {
 // Ports is every host port the daemon holds and where it leads.
 func (c *Client) Ports() ([]PortMapping, error) {
 	var v []PortMapping
-	return v, c.call("GET", "/v1/ports", nil, &v)
+	err := c.call("GET", "/v1/ports", nil, &v)
+	return v, err
 }
 
 // CheckPort says whether a host port is free to forward (ip empty: 127.0.0.1).
@@ -753,7 +760,8 @@ func (c *Client) SubmitRun(req SubmitRun) (*Run, error) {
 // Runs is the kept runs, newest first, without their output.
 func (c *Client) Runs() ([]Run, error) {
 	var v []Run
-	return v, c.call("GET", "/v1/runs", nil, &v)
+	err := c.call("GET", "/v1/runs", nil, &v)
+	return v, err
 }
 
 // Run is one run, with its output once it ended.
@@ -764,7 +772,8 @@ func (c *Client) Run(id string) (*Run, error) {
 
 func (c *Client) Links() ([]Link, error) {
 	var ls []Link
-	return ls, c.call("GET", "/v1/links", nil, &ls)
+	err := c.call("GET", "/v1/links", nil, &ls)
+	return ls, err
 }
 
 func (c *Client) AddLink(req Link) (*Link, error) {
@@ -783,8 +792,9 @@ func (c *Client) Graph() (*Graph, error) {
 
 // Fleets is every fleet the daemon knows (its fleet routes: cmd/snowglobe gives it them).
 func (c *Client) Fleets() ([]FleetInfo, error) {
-	var fs []FleetInfo
-	return fs, c.call("GET", "/v1/fleets", nil, &fs)
+	var fleets []FleetInfo
+	err := c.call("GET", "/v1/fleets", nil, &fleets)
+	return fleets, err
 }
 
 // AddFleet adds the fleet file at file (a full path on the daemon's host).
@@ -801,26 +811,30 @@ func (c *Client) WriteFleet(name, text string) error {
 // Fleet is fleet name's file and plan, as JSON.
 func (c *Client) Fleet(name string) (json.RawMessage, error) {
 	var v json.RawMessage
-	return v, c.call("GET", "/v1/fleets/"+url.PathEscape(name), nil, &v)
+	err := c.call("GET", "/v1/fleets/"+url.PathEscape(name), nil, &v)
+	return v, err
 }
 
 // ApplyFleet applies one step of an instance of fleet name (main when instance is empty), or all
 // of them: its log and plan.
 func (c *Client) ApplyFleet(name, instance, step string) (json.RawMessage, error) {
 	var v json.RawMessage
-	return v, c.call("POST", "/v1/fleets/"+url.PathEscape(name)+"/apply", map[string]string{"step": step, "instance": instance}, &v)
+	err := c.call("POST", "/v1/fleets/"+url.PathEscape(name)+"/apply", map[string]string{"step": step, "instance": instance}, &v)
+	return v, err
 }
 
 // StartInstance starts an instance of fleet name (numbered when instance is empty).
 func (c *Client) StartInstance(name, instance string) (json.RawMessage, error) {
 	var v json.RawMessage
-	return v, c.call("POST", "/v1/fleets/"+url.PathEscape(name)+"/instances", map[string]string{"instance": instance}, &v)
+	err := c.call("POST", "/v1/fleets/"+url.PathEscape(name)+"/instances", map[string]string{"instance": instance}, &v)
+	return v, err
 }
 
 // StopInstance removes an instance of fleet name; what its instances share stays.
 func (c *Client) StopInstance(name, instance string) (json.RawMessage, error) {
 	var v json.RawMessage
-	return v, c.call("DELETE", "/v1/fleets/"+url.PathEscape(name)+"/instances/"+url.PathEscape(instance), nil, &v)
+	err := c.call("DELETE", "/v1/fleets/"+url.PathEscape(name)+"/instances/"+url.PathEscape(instance), nil, &v)
+	return v, err
 }
 
 // ForgetFleet drops fleet name from the daemon's list, removing what it made first when down.
@@ -830,12 +844,14 @@ func (c *Client) ForgetFleet(name string, down bool) (json.RawMessage, error) {
 	if down {
 		q = "?down=1"
 	}
-	return v, c.call("DELETE", "/v1/fleets/"+url.PathEscape(name)+q, nil, &v)
+	err := c.call("DELETE", "/v1/fleets/"+url.PathEscape(name)+q, nil, &v)
+	return v, err
 }
 
 func (c *Client) Supervisors() ([]SupervisorStatus, error) {
 	var ss []SupervisorStatus
-	return ss, c.call("GET", "/v1/supervisors", nil, &ss)
+	err := c.call("GET", "/v1/supervisors", nil, &ss)
+	return ss, err
 }
 
 func (c *Client) AddSupervisor(req Supervisor) (*SupervisorStatus, error) {

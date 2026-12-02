@@ -85,8 +85,10 @@ func TestPrepareOutOnlyDeletesItsOwnDirectory(t *testing.T) {
 	}
 	// One snowglobe made is emptied
 	ours := t.TempDir()
-	prepareOut(ours)
-	os.WriteFile(filepath.Join(ours, "index.html"), []byte("old"), 0o644)
+	if err := prepareOut(ours); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(ours, "index.html"), []byte("old"), 0o644)
 	if err := prepareOut(ours); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,7 @@ func TestPrepareOutOnlyDeletesItsOwnDirectory(t *testing.T) {
 	}
 	// Anything else is left alone
 	theirs := t.TempDir()
-	os.WriteFile(filepath.Join(theirs, "thesis.tex"), []byte("years of work"), 0o644)
+	mustWrite(t, filepath.Join(theirs, "thesis.tex"), []byte("years of work"), 0o644)
 	if err := prepareOut(theirs); err == nil || !strings.Contains(err.Error(), "wasn't created by snowglobe") {
 		t.Fatalf("got %v", err)
 	}
@@ -107,9 +109,9 @@ func TestPrepareOutOnlyDeletesItsOwnDirectory(t *testing.T) {
 func TestPruneRuntimeKeepsTheMachineTheSiteLoads(t *testing.T) {
 	for cpus, keep := range map[int]string{1: "armless.wasm", 4: "armless-smp.wasm"} {
 		out := t.TempDir()
-		os.MkdirAll(filepath.Join(out, "armless"), 0o755)
+		mustMkdir(t, filepath.Join(out, "armless"))
 		for _, f := range []string{"armless.wasm", "armless-smp.wasm", "armless.js"} {
-			os.WriteFile(filepath.Join(out, "armless", f), nil, 0o644)
+			mustWrite(t, filepath.Join(out, "armless", f), nil, 0o644)
 		}
 		if err := pruneRuntime(out, cpus); err != nil {
 			t.Fatal(err)
@@ -134,18 +136,18 @@ func warmSite(t *testing.T, pooled bool) (string, string) {
 	if pooled {
 		blobs = filepath.Join(root, "blobs")
 	}
-	os.MkdirAll(system, 0o755)
-	os.MkdirAll(blobs, 0o755)
+	mustMkdir(t, system)
+	mustMkdir(t, blobs)
 	fs := `{"version":3,"size":15,"fsroot":[["bin",0,0,16877,0,0,[
 		["a",3,0,33188,0,0,"aaaaaaaaaa.bin.zst"],["b",5,0,33188,0,0,"bbbbbbbbbb.bin.zst"],["c",7,0,33188,0,0,"cccccccccc.bin.zst"]]]]}`
-	os.WriteFile(filepath.Join(system, "filesystem.json"), []byte(fs), 0o644)
+	mustWrite(t, filepath.Join(system, "filesystem.json"), []byte(fs), 0o644)
 	for _, b := range []string{"aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc"} {
-		os.WriteFile(filepath.Join(blobs, b+".bin.zst"), []byte("zstd:"+b), 0o644)
+		mustWrite(t, filepath.Join(blobs, b+".bin.zst"), []byte("zstd:"+b), 0o644)
 	}
 	info, _ := json.Marshal(RunInfo{Title: "demo", MemoryMB: 256, WarmPackFiles: 0})
-	os.WriteFile(filepath.Join(site, "run.json"), info, 0o644)
+	mustWrite(t, filepath.Join(site, "run.json"), info, 0o644)
 	reads := filepath.Join(root, "reads.json")
-	os.WriteFile(reads, []byte(`{"boot":["bbbbbbbbbb.bin.zst"],"exercise":{"ls":["cccccccccc.bin.zst","unknown.bin.zst"]}}`), 0o644)
+	mustWrite(t, reads, []byte(`{"boot":["bbbbbbbbbb.bin.zst"],"exercise":{"ls":["cccccccccc.bin.zst","unknown.bin.zst"]}}`), 0o644)
 	return site, reads
 }
 
@@ -179,11 +181,11 @@ func TestWarmFails(t *testing.T) {
 		t.Error("a reads file that isn't there")
 	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
-	os.WriteFile(bad, []byte("{"), 0o644)
+	mustWrite(t, bad, []byte("{"), 0o644)
 	if _, err := Warm(site, []string{bad}); err == nil {
 		t.Error("a reads file that isn't JSON")
 	}
-	os.WriteFile(filepath.Join(site, "run.json"), []byte("{"), 0o644)
+	mustWrite(t, filepath.Join(site, "run.json"), []byte("{"), 0o644)
 	if _, err := Warm(site, []string{reads}); err == nil || !strings.Contains(err.Error(), "run.json") {
 		t.Errorf("a broken run.json: %v", err)
 	}
@@ -191,5 +193,21 @@ func TestWarmFails(t *testing.T) {
 	os.Remove(filepath.Join(site, "system", "warm.pack"))
 	if _, err := Warm(site, []string{reads}); err == nil || !strings.Contains(err.Error(), "isn't a built snowglobe site") {
 		t.Errorf("no run.json: %v", err)
+	}
+}
+
+// mustWrite writes a test's file, and fails the test if it can't.
+func mustWrite(t *testing.T, name string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(name, data, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustMkdir makes a test's directory, and fails the test if it can't.
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }

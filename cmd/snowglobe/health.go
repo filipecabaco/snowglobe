@@ -159,7 +159,8 @@ func runSupervisor(args []string) error {
 			return nil
 		}
 		fmt.Println("NAME\tSTRATEGY\tSTATE\tRESTARTS\tCHILDREN")
-		for _, s := range ss {
+		for i := range ss {
+			s := &ss[i]
 			var kids []string
 			for _, st := range s.States {
 				kids = append(kids, fmt.Sprintf("%s/%s (%s)", st.Kind, st.Name, st.State))

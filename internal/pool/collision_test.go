@@ -16,8 +16,12 @@ func TestBlobsOfOneNameButOtherContentsAreNotPooled(t *testing.T) {
 	root := t.TempDir()
 	site(t, root, "a")
 	site(t, root, "b")
-	os.WriteFile(filepath.Join(root, "a", "system", "filesystem", "0a1b2c3d4e.bin.zst"), []byte("a's file"), 0o644)
-	os.WriteFile(filepath.Join(root, "b", "system", "filesystem", "0a1b2c3d4e.bin.zst"), []byte("b's file"), 0o644)
+	if err := os.WriteFile(filepath.Join(root, "a", "system", "filesystem", "0a1b2c3d4e.bin.zst"), []byte("a's file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "b", "system", "filesystem", "0a1b2c3d4e.bin.zst"), []byte("b's file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Run(root); err == nil {
 		got, _ := os.ReadFile(filepath.Join(root, "blobs", "0a1b2c3d4e.bin.zst"))
 		t.Fatalf("pooled both as %q", got)
@@ -32,8 +36,10 @@ func TestTheSameFileCompressedDifferentlyIsPooled(t *testing.T) {
 	content := bytes.Repeat([]byte("the same file "), 100)
 	for name, level := range map[string]zstd.EncoderLevel{"a": zstd.SpeedFastest, "b": zstd.SpeedBestCompression} {
 		enc, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(level))
-		os.WriteFile(filepath.Join(root, name, "system", "filesystem", "0a1b2c3d4e.bin.zst"), enc.EncodeAll(content, nil), 0o644)
-		enc.Close()
+		if err := os.WriteFile(filepath.Join(root, name, "system", "filesystem", "0a1b2c3d4e.bin.zst"), enc.EncodeAll(content, nil), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = enc.Close()
 	}
 	if stats, err := Run(root); err != nil || stats.Unique != 1 || stats.Files != 2 {
 		t.Fatalf("%+v %v", stats, err)

@@ -3,6 +3,7 @@ package docker
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,21 +14,21 @@ import (
 
 // Run runs docker with its output streamed to the terminal.
 func Run(args ...string) error {
-	cmd := exec.Command("docker", args...)
+	cmd := exec.CommandContext(context.Background(), "docker", args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return wrap(cmd.Run(), args)
 }
 
 // Attached runs docker connected to this process's stdin, stdout and stderr, for sessions.
 func Attached(args ...string) error {
-	cmd := exec.Command("docker", args...)
+	cmd := exec.CommandContext(context.Background(), "docker", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return wrap(cmd.Run(), args)
 }
 
 // Quiet runs docker with its output on stderr, keeping stdout for the caller's own output.
 func Quiet(args ...string) error {
-	cmd := exec.Command("docker", args...)
+	cmd := exec.CommandContext(context.Background(), "docker", args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	return wrap(cmd.Run(), args)
 }
@@ -35,7 +36,7 @@ func Quiet(args ...string) error {
 // Output runs docker and returns its trimmed stdout.
 func Output(args ...string) (string, error) {
 	var stderr bytes.Buffer
-	cmd := exec.Command("docker", args...)
+	cmd := exec.CommandContext(context.Background(), "docker", args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -46,7 +47,7 @@ func Output(args ...string) (string, error) {
 
 // Stream runs docker and hands its stdout to consume, e.g. `docker save` into a tar reader.
 func Stream(consume func(io.Reader) error, args ...string) error {
-	cmd := exec.Command("docker", args...)
+	cmd := exec.CommandContext(context.Background(), "docker", args...)
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -57,7 +58,7 @@ func Stream(consume func(io.Reader) error, args ...string) error {
 	}
 	consumeErr := consume(stdout)
 	// Drain whatever consume left so docker can exit
-	io.Copy(io.Discard, stdout)
+	_, _ = io.Copy(io.Discard, stdout)
 	if err := cmd.Wait(); err != nil {
 		return wrap(err, args)
 	}

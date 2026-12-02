@@ -20,11 +20,11 @@ func TestAnInstanceNameIsNeverAPathStep(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "fail")
 	cache, _ := os.UserCacheDir()
 	keep := filepath.Join(cache, "snowglobe", "sites", "a-cached-site", "run.json")
-	os.MkdirAll(filepath.Dir(keep), 0o755)
-	os.WriteFile(keep, []byte("{}"), 0o644)
+	must(t, os.MkdirAll(filepath.Dir(keep), 0o755))
+	must(t, os.WriteFile(keep, []byte("{}"), 0o644))
 	other := filepath.Join(cache, "snowglobe", "instances", "other", "state.json")
-	os.MkdirAll(filepath.Dir(other), 0o755)
-	os.WriteFile(other, []byte("{}"), 0o644)
+	must(t, os.MkdirAll(filepath.Dir(other), 0o755))
+	must(t, os.WriteFile(other, []byte("{}"), 0o644))
 
 	for _, name := range []string{"..", "."} {
 		for _, detach := range []bool{false, true} {
@@ -46,7 +46,7 @@ func TestAnInstanceNameIsNeverAPathStep(t *testing.T) {
 func TestAJobsTimeLimitIsntNegative(t *testing.T) {
 	fakeJobInstance(t, "web", func(jobRequest) any {
 		time.Sleep(50 * time.Millisecond)
-		return JobResult{Status: status(0)}
+		return JobResult{Status: new(0)}
 	})
 	if _, err := Job("web", JobRequest{Cmd: "sleep 1", Timeout: -60}); err == nil || !strings.Contains(err.Error(), "0 or more seconds") {
 		t.Fatalf("got %v", err)

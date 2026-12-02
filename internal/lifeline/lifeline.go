@@ -25,14 +25,14 @@ const Env = "SNOWGLOBE_LIFELINE"
 var (
 	once    sync.Once
 	r, w    *os.File
-	pipeErr error
+	errPipe error
 )
 
 // pipe is this process's lifeline: made once, its write end held (and never written) until the
 // process ends. Both ends are close-on-exec: a child gets the read end only when Pass gives it.
 func pipe() (*os.File, error) {
-	once.Do(func() { r, w, pipeErr = os.Pipe() })
-	return r, pipeErr
+	once.Do(func() { r, w, errPipe = os.Pipe() })
+	return r, errPipe
 }
 
 // Pass gives cmd the read end of this process's lifeline, as the next of its ExtraFiles, and says
@@ -54,7 +54,8 @@ func Pass(cmd *exec.Cmd) error {
 			kept = append(kept, kv)
 		}
 	}
-	cmd.Env = append(kept, Env+"="+strconv.Itoa(fd))
+	kept = append(kept, Env+"="+strconv.Itoa(fd))
+	cmd.Env = kept
 	return nil
 }
 
@@ -66,7 +67,7 @@ func Watch(gone func()) bool {
 	if !ok {
 		return false
 	}
-	os.Unsetenv(Env)
+	_ = os.Unsetenv(Env)
 	fd, err := strconv.Atoi(v)
 	if err != nil || fd < 3 {
 		return false
@@ -93,5 +94,5 @@ func Watch(gone func()) bool {
 // Stop is what Watch's caller usually does when its lifeline breaks: what a stop does to it, a
 // SIGTERM to itself (handled where the program handles one, else the end of it).
 func Stop() {
-	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 }

@@ -23,7 +23,7 @@ func tarBytes(t *testing.T, files ...oci.File) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	data, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,8 @@ func tarBytes(t *testing.T, files ...oci.File) []byte {
 func savedImage(t *testing.T, arch string, labels map[string]string) string {
 	t.Helper()
 	cfg, _ := json.Marshal(map[string]any{"architecture": arch, "config": map[string]any{
-		"Env": []string{"PATH=/bin"}, "WorkingDir": "/root", "Cmd": []string{"/bin/sh"}, "Labels": labels}})
+		"Env": []string{"PATH=/bin"}, "WorkingDir": "/root", "Cmd": []string{"/bin/sh"}, "Labels": labels,
+	}})
 	archive := tarBytes(t,
 		oci.File{Name: "manifest.json", Mode: 0o644, Data: []byte(`[{"Config": "cfg.json", "Layers": ["l/layer.tar"]}]`)},
 		oci.File{Name: "cfg.json", Mode: 0o644, Data: cfg},
@@ -55,10 +56,14 @@ func fakeKernel(t *testing.T) {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
-	gz.Write(tarBytes(t, oci.File{Name: "boot/vmlinuz-virt", Mode: 0o644, Data: []byte("kernel")}))
-	gz.Close()
+	if _, err := gz.Write(tarBytes(t, oci.File{Name: "boot/vmlinuz-virt", Mode: 0o644, Data: []byte("kernel")})); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(t.TempDir(), "boot.tar.gz")
-	os.WriteFile(file, buf.Bytes(), 0o644)
+	mustWrite(t, file, buf.Bytes(), 0o644)
 	t.Setenv("SNOWGLOBE_BOOT", file)
 }
 
@@ -110,8 +115,10 @@ func buildEnv(t *testing.T) {
 	t.Setenv("SNOWGLOBE_VM", "")
 	t.Setenv("SNOWGLOBE_BOOT_STALL_SECS", "")
 	t.Setenv("ARMLESS_JIT", "")
-	for _, v := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
-		"NO_PROXY", "no_proxy", "SSL_CERT_FILE"} {
+	for _, v := range []string{
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+		"NO_PROXY", "no_proxy", "SSL_CERT_FILE",
+	} {
 		t.Setenv(v, "")
 	}
 	fakeKernel(t)
@@ -192,7 +199,7 @@ func TestRunBuildsADockerfileWithANetwork(t *testing.T) {
 	buildEnv(t)
 	log := fakeBuildDocker(t, savedImage(t, "arm64", nil))
 	src := t.TempDir()
-	os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
+	mustWrite(t, filepath.Join(src, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
 	out := filepath.Join(t.TempDir(), "dist")
 	o := Options{Source: src, Out: out, Network: "fetch", CPUs: 2, Tunnels: []string{"db:5432=wss://gw/db"}}
 	if err := Run(o, "dev"); err != nil {
@@ -218,9 +225,9 @@ func TestRunRefuses(t *testing.T) {
 	buildEnv(t)
 	amd64 := savedImage(t, "amd64", nil)
 	dockerfile := t.TempDir()
-	os.WriteFile(filepath.Join(dockerfile, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
+	mustWrite(t, filepath.Join(dockerfile, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
 	theirs := t.TempDir()
-	os.WriteFile(filepath.Join(theirs, "notes.txt"), nil, 0o644)
+	mustWrite(t, filepath.Join(theirs, "notes.txt"), nil, 0o644)
 	arm64 := savedImage(t, "arm64", nil)
 	for _, tc := range []struct {
 		name  string
@@ -250,7 +257,7 @@ func TestRunNativelyFromAnArchive(t *testing.T) {
 	buildEnv(t)
 	t.Setenv("PATH", t.TempDir()) // no Docker
 	vm := filepath.Join(t.TempDir(), "snowglobe-vm")
-	os.WriteFile(vm, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	mustWrite(t, vm, []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	t.Setenv("SNOWGLOBE_VM", vm)
 
 	// The first file FetchSite would download, already in the cache, but not what was pinned
@@ -261,8 +268,8 @@ func TestRunNativelyFromAnArchive(t *testing.T) {
 	m := regexp.MustCompile(`ADD --checksum=sha256:([0-9a-f]+)\s*\\?\s*(\S+)`).FindStringSubmatch(string(df))
 	cache, _ := os.UserCacheDir()
 	local := filepath.Join(cache, "snowglobe", "site", m[1][:16]+"-"+m[2][strings.LastIndex(m[2], "/")+1:])
-	os.MkdirAll(filepath.Dir(local), 0o755)
-	os.WriteFile(local, []byte("tampered"), 0o644)
+	mustMkdir(t, filepath.Dir(local))
+	mustWrite(t, local, []byte("tampered"), 0o644)
 
 	out := filepath.Join(t.TempDir(), "dist")
 	err = Run(Options{Source: savedImage(t, "arm64", nil), Out: out}, "dev")

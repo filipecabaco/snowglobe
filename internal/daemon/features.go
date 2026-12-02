@@ -43,8 +43,10 @@ func (f Features) MCP() bool { return f.Templates && f.Machines && f.Jobs }
 // modes are the presets --mode names.
 var modes = map[string]Features{
 	// Everything: what the daemon always was
-	"full": {Mode: "full", Templates: true, Machines: true, Jobs: true, Snapshots: true, Services: true, Links: true, Ports: true,
-		Fleets: true, Events: true, Metrics: true, Builds: true},
+	"full": {
+		Mode: "full", Templates: true, Machines: true, Jobs: true, Snapshots: true, Services: true, Links: true, Ports: true,
+		Fleets: true, Events: true, Metrics: true, Builds: true,
+	},
 	// A template provider: it builds images into sites for the browser and gives each back packed,
 	// and nothing else. Nothing it builds runs here but the build.
 	"provider": {Mode: "provider", Says: "builds only", Builds: true, ArtifactsOnly: true, Kernel: "none"},
@@ -89,8 +91,8 @@ func replyOff(w http.ResponseWriter, f Features) {
 		msg += ": " + f.Says
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg, "mode": f.Mode})
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "mode": f.Mode})
 }
 
 // Version is what GET /v1/version answers: which snowglobe the daemon is, and what it does.

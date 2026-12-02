@@ -1,0 +1,111 @@
+# golangci-lint v2 (mise run lint; CI's lint job). Strict: the standard linters, the ones that
+# find real bugs (unchecked and mis-compared errors, unclosed bodies, requests without a context),
+# security, style and complexity. What is excluded is excluded below with the reason; a single
+# finding that is right to ignore gets a //nolint:<linter> // <why> where it is.
+version: "2"
+
+run:
+  timeout: 10m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - errname
+    - errorlint
+    - gocognit
+    - gocritic
+    - gocyclo
+    - gosec
+    - intrange
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - nolintlint
+    - perfsprint
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wastedassign
+  settings:
+    errcheck:
+      # Best effort by design: cleaning up a temporary file or directory that may be gone already,
+      # and printing to the terminal (a closed stdout has nobody to tell)
+      exclude-functions:
+        - os.Remove
+        - os.RemoveAll
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    gocognit:
+      min-complexity: 60
+    gocyclo:
+      min-complexity: 40
+    gocritic:
+      enabled-tags: [diagnostic, performance, style]
+      disabled-checks:
+        # Style this codebase writes on purpose: early returns with else for symmetry, short
+        # names for small scopes, and comments that start with what they are about
+        - commentedOutCode
+        - ifElseChain
+        - unnamedResult
+        - hugeParam
+        - paramTypeCombine
+        - whyNoLint
+    gosec:
+      excludes:
+        # snowglobe is a build tool and a runtime: it reads and writes the paths it is given
+        # (G304, G301, G306), and runs docker, cargo and snowglobe-vm with arguments it builds
+        # (G204). The sites it writes are meant to be served, so world-readable (G302)
+        - G204
+        - G301
+        - G302
+        - G304
+        - G306
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: increment-decrement
+        - name: var-declaration
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: errorf
+        - name: empty-block
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: redefines-builtin-id
+        - name: unused-parameter
+          disabled: true # interface implementations and handlers take what they don't use
+  exclusions:
+    rules:
+      # Tests: fixtures are written and read where the test says, and a test fails loudly on its own
+      - path: _test\.go
+        linters: [gosec, noctx, bodyclose, gocognit, gocyclo]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes: [github.com/filipecabaco/snowglobe]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

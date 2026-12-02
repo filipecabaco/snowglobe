@@ -26,10 +26,10 @@ func echo(t *testing.T, port int, s string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Second))
-	c.Write([]byte(s))
-	c.(*net.TCPConn).CloseWrite()
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = c.Write([]byte(s))
+	_ = c.(*net.TCPConn).CloseWrite()
 	got, _ := io.ReadAll(c)
 	return string(got)
 }
@@ -131,7 +131,7 @@ func TestAServiceThatKeepsStateCarriesItAcrossZero(t *testing.T) {
 		t.Errorf("after zero again: %q", out)
 	}
 	// Removed with its save
-	c.RemoveService("db")
+	_ = c.RemoveService("db")
 	if ss, _ := c.Snapshots(); len(ss) != 0 {
 		t.Errorf("snapshots after rm: %+v", ss)
 	}
@@ -140,8 +140,10 @@ func TestAServiceThatKeepsStateCarriesItAcrossZero(t *testing.T) {
 func TestAServiceKeepsItsMinimumAndGrowsToItsMaximum(t *testing.T) {
 	d, _ := serviceDaemon(t)
 	c := d.c
-	svc, err := c.AddService(Service{Name: "api", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}},
-		Min: 1, Max: 2, Concurrency: 1, Idle: Duration(time.Second)})
+	svc, err := c.AddService(Service{
+		Name: "api", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}},
+		Min: 1, Max: 2, Concurrency: 1, Idle: Duration(time.Second),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,10 +157,10 @@ func TestAServiceKeepsItsMinimumAndGrowsToItsMaximum(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn.Write([]byte("x"))
+		_, _ = conn.Write([]byte("x"))
 		buf := make([]byte, 1)
-		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-		conn.Read(buf)
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, _ = conn.Read(buf)
 		return conn
 	}
 	a := hold()
@@ -172,7 +174,7 @@ func TestAServiceKeepsItsMinimumAndGrowsToItsMaximum(t *testing.T) {
 		t.Errorf("at max: %+v", rs)
 	}
 	for _, conn := range []net.Conn{a, b, cc} {
-		conn.Close()
+		_ = conn.Close()
 	}
 	// Idle: back down to its min, not below
 	waitFor(t, func() bool { return len(running(t, c, "api")) == 1 })
@@ -183,7 +185,7 @@ func TestAServiceKeepsItsMinimumAndGrowsToItsMaximum(t *testing.T) {
 	}
 	// A replica that dies below the min is replaced
 	m, _ := c.Machine(rs[0].Machine)
-	syscall.Kill(m.Pid, syscall.SIGKILL)
+	_ = syscall.Kill(m.Pid, syscall.SIGKILL)
 	waitFor(t, func() bool { now := running(t, c, "api"); return len(now) == 1 && now[0].Machine != m.Name })
 }
 
@@ -225,7 +227,9 @@ func TestAServiceComesBackWithItsDaemon(t *testing.T) {
 	fastScaling(t)
 	dir := shortTemp(t)
 	d := startDaemon(t, dir, Options{})
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
 	svc, err := d.c.AddService(Service{Name: "web", Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}}, Idle: Duration(time.Minute)})
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +309,7 @@ func TestARemovedServiceLeavesNoReplicaStarting(t *testing.T) {
 	if err := c.RemoveService("web"); err != nil {
 		t.Fatal(err)
 	}
-	<-started
+	<-started //nolint:errcheck // only that the job ended matters, not how
 	if ms, _ := c.Machines(nil); len(ms) != 0 {
 		t.Errorf("left behind: %+v", ms)
 	}
@@ -325,7 +329,7 @@ func TestAServiceOutlivesItsTemplatesServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := running(t, c, "web")[0].Machine
-	syscall.Kill(tpl.Pid, syscall.SIGKILL)
+	_ = syscall.Kill(tpl.Pid, syscall.SIGKILL)
 	waitFor(t, func() bool {
 		rs := running(t, c, "web")
 		return len(rs) == 1 && rs[0].Machine != before

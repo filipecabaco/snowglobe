@@ -13,12 +13,14 @@ func collect(t *testing.T, c *Client, after int64) (func() []Event, context.Canc
 	var mu sync.Mutex
 	var got []Event
 	ctx, cancel := context.WithCancel(context.Background())
-	go c.Events(ctx, after, func(ev Event) bool {
-		mu.Lock()
-		got = append(got, ev)
-		mu.Unlock()
-		return true
-	})
+	go func() {
+		_ = c.Events(ctx, after, func(ev Event) bool {
+			mu.Lock()
+			got = append(got, ev)
+			mu.Unlock()
+			return true
+		})
+	}()
 	return func() []Event {
 		mu.Lock()
 		defer mu.Unlock()
@@ -50,15 +52,25 @@ func TestEventsStreamWhatTheDaemonDoes(t *testing.T) {
 	got, cancel := collect(t, d.c, 0)
 	defer cancel()
 
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	d.c.Up(Up{Template: "t", Name: "m"})
-	d.c.Snapshot("m", "s")
-	d.c.RemoveMachine("m")
-	d.c.RemoveSnapshot("s")
-	d.c.RemoveTemplate("t")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.c.Up(Up{Template: "t", Name: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.c.Snapshot("m", "s"); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.c.RemoveMachine("m")
+	_ = d.c.RemoveSnapshot("s")
+	_ = d.c.RemoveTemplate("t")
 	want := []struct{ kind, subject string }{
-		{"template.added", "template t"}, {"machine.up", "machine m"}, {"snapshot.saved", "snapshot s"},
-		{"machine.removed", "machine m"}, {"snapshot.removed", "snapshot s"}, {"template.removed", "template t"},
+		{"template.added", "template t"},
+		{"machine.up", "machine m"},
+		{"snapshot.saved", "snapshot s"},
+		{"machine.removed", "machine m"},
+		{"snapshot.removed", "snapshot s"},
+		{"template.removed", "template t"},
 	}
 	waitFor(t, func() bool { return len(got()) >= len(want) })
 	evs := got()
@@ -78,8 +90,10 @@ func TestEventsStreamWhatTheDaemonDoes(t *testing.T) {
 	if first := late()[0]; first.Seq != evs[3].Seq || first.Kind != "machine.removed" {
 		t.Errorf("replayed from: %+v", first)
 	}
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "u"})
-	defer d.c.RemoveTemplate("u")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("u") }()
 	waitFor(t, func() bool { return has(late(), "template.added", "template u") })
 	// Each listener gets it in its own time: the first may still be one behind the late one
 	waitFor(t, func() bool { return has(got(), "template.added", "template u") })
@@ -97,11 +111,15 @@ func TestEventsSayWhatLimitsAndLifecycleDid(t *testing.T) {
 	got, cancel := collect(t, d.c, 0)
 	defer cancel()
 	// The template server alone (100 MB here) leaves no room for a machine guessed at 64 MB
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t", Idle: Duration(time.Second)})
-	d.c.Up(Up{Template: "t", Name: "m"})
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t", Idle: Duration(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.c.Up(Up{Template: "t", Name: "m"}); err == nil {
+		t.Error("a machine was let in with no room for it")
+	}
 	waitFor(t, func() bool { return has(got(), "admission.refused", "template t") })
 	waitFor(t, func() bool { return has(got(), "template.asleep", "template t") })
-	d.c.RemoveTemplate("t")
+	_ = d.c.RemoveTemplate("t")
 }
 
 func TestStatsCountAndMeasure(t *testing.T) {
@@ -109,12 +127,20 @@ func TestStatsCountAndMeasure(t *testing.T) {
 	cost := func(pid int) int64 { return 10 << 20 }
 	d := startDaemon(t, shortTemp(t), Options{Memory: 1 << 30, memOf: cost})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	defer d.c.RemoveTemplate("t")
-	d.c.Up(Up{Template: "t", Name: "a"})
-	d.c.Up(Up{Template: "t", Name: "b"})
-	d.c.Snapshot("a", "s")
-	defer d.c.RemoveSnapshot("s")
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveTemplate("t") }()
+	if _, err := d.c.Up(Up{Template: "t", Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.c.Up(Up{Template: "t", Name: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.c.Snapshot("a", "s"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.c.RemoveSnapshot("s") }()
 	st, err := d.c.Stats()
 	if err != nil {
 		t.Fatal(err)

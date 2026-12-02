@@ -57,7 +57,7 @@ func (s *Server) Handler() http.Handler {
 				http.Error(w, "this link is not this session's: open the one snowglobe ui printed", http.StatusUnauthorized)
 				return
 			}
-			http.SetCookie(w, &http.Cookie{Name: cookie, Value: s.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: cookie, Value: s.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // no Secure: the ui is plain http on localhost, where a Secure cookie would not come back
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}

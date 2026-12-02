@@ -20,7 +20,7 @@ func TestDownloadWritesTheFileWhole(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write([]byte("contents"))
+		_, _ = w.Write([]byte("contents"))
 	}))
 	defer srv.Close()
 	dest := filepath.Join(t.TempDir(), "deep", "asset")
@@ -51,8 +51,8 @@ func TestAReleaseInTheCacheIsNotFetchedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached := filepath.Join(cache, "snowglobe", "runtime", "snowglobe-vm_1.2.3_plan9_mips", "snowglobe-vm")
-	os.MkdirAll(filepath.Dir(cached), 0o755)
-	os.WriteFile(cached, []byte("#!vm"), 0o755)
+	mustMkdir(t, filepath.Dir(cached))
+	mustWrite(t, cached, []byte("#!vm"), 0o755)
 	if p, err := Release("v1.2.3", "plan9", "mips"); err != nil || p != cached {
 		t.Fatalf("got %q, %v", p, err)
 	}
@@ -89,15 +89,9 @@ func TestAToolsImageThatFailsToExtractIsNotCached(t *testing.T) {
 }
 
 func TestExtractFails(t *testing.T) {
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	tw.WriteHeader(&tar.Header{Name: "x/other", Mode: 0o644, Size: 1})
-	tw.Write([]byte("x"))
-	tw.Close()
-	gz.Close()
+	buf := tarGz(t, "x/other", 0o644, []byte("x"))
 	dest := filepath.Join(t.TempDir(), "snowglobe-vm")
-	if err := Extract(&buf, "x/snowglobe-vm", dest); err == nil || !strings.Contains(err.Error(), "not in the release's archive") {
+	if err := Extract(buf, "x/snowglobe-vm", dest); err == nil || !strings.Contains(err.Error(), "not in the release's archive") {
 		t.Errorf("a missing member: %v", err)
 	}
 	if err := Extract(strings.NewReader("not a gzip stream at all"), "x/snowglobe-vm", dest); err == nil {
@@ -114,8 +108,45 @@ func TestDockerAvailable(t *testing.T) {
 	if DockerAvailable() {
 		t.Fatal("no docker on the PATH")
 	}
-	os.WriteFile(filepath.Join(empty, "docker"), []byte("#!/bin/sh\n"), 0o755)
+	mustWrite(t, filepath.Join(empty, "docker"), []byte("#!/bin/sh\n"), 0o755)
 	if !DockerAvailable() {
 		t.Fatal("a docker on the PATH")
 	}
+}
+
+// mustWrite writes a test's file, and fails the test if it can't.
+func mustWrite(t *testing.T, name string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(name, data, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustMkdir makes a test's directory, and fails the test if it can't.
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tarGz is a gzipped tarball holding one file, name, with mode and body.
+func tarGz(t *testing.T, name string, mode int64, body []byte) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &buf
 }

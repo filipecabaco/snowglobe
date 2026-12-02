@@ -1,5 +1,7 @@
 [tools]
 go = "1.27.1"
+# Built with a Go at least as new as go.mod's (2.12 and older can't load a go 1.27 module)
+golangci-lint = "2.15.0"
 
 [env]
 # <example>-<n>cpu: examples/<example> built with --cpus <n>. supabase-1cpu and conduit-1cpu are what
@@ -76,6 +78,15 @@ if [ "$(uname -s)" = Darwin ]; then sh sign-macos.sh; fi
 ./target/release/snowglobe-vm hw-check || true
 echo "export SNOWGLOBE_VM=$PWD/target/release/snowglobe-vm"
 '''
+
+# The Go code's linters and formatters, as .golangci.yml configures them (CI's lint job runs this)
+[tasks.lint]
+description = "Lint the Go code (golangci-lint: vet, staticcheck, errcheck, gosec, gofumpt, ...)"
+run = "golangci-lint run ./..."
+
+[tasks.fmt]
+description = "Format the Go code (gofumpt, goimports) and apply the linters' safe fixes"
+run = "golangci-lint fmt ./... && golangci-lint run --fix ./..."
 
 [tasks.test]
 description = "Run the tests"

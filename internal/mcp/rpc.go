@@ -21,10 +21,10 @@ func serveRPC(r io.Reader, w io.Writer, version string, t toolset) error {
 	enc := json.NewEncoder(w)
 	for {
 		line, err := in.ReadBytes('\n')
-		if len(strings.TrimSpace(string(line))) > 0 {
+		if strings.TrimSpace(string(line)) != "" {
 			var m message
 			if jerr := json.Unmarshal(line, &m); jerr != nil {
-				enc.Encode(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error"}})
+				_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error"}})
 			} else if len(m.ID) > 0 {
 				result, rpcErr := handle(m, version, t)
 				reply := map[string]any{"jsonrpc": "2.0", "id": m.ID}
@@ -54,7 +54,7 @@ func handle(m message, version string, t toolset) (any, map[string]any) {
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
-		json.Unmarshal(m.Params, &p)
+		_ = json.Unmarshal(m.Params, &p)
 		proto := p.ProtocolVersion
 		if proto == "" {
 			proto = "2025-06-18"

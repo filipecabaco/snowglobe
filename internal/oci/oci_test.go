@@ -91,7 +91,7 @@ func TestPullLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	if err := Flatten(img.Layers, t.TempDir(), out); err != nil {
 		t.Fatal(err)
 	}

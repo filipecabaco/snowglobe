@@ -1,7 +1,9 @@
 package fleet
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 	"strconv"
@@ -149,35 +151,40 @@ func current(api API, fleet, inst string) ([]have, map[string]string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, t := range ts {
+	for i := range ts {
+		t := &ts[i]
 		add(KindTemplate, t.Name, t.Labels, have{ofSnapshot: t.Snapshot != "", health: t.Health})
 	}
 	ss, err := api.Snapshots()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, s := range ss {
+	for i := range ss {
+		s := &ss[i]
 		add(KindSnapshot, s.Name, s.Labels, have{})
 	}
 	svcs, err := api.Services()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, s := range svcs {
+	for i := range svcs {
+		s := &svcs[i]
 		add(KindService, s.Name, s.Labels, have{health: s.Health})
 	}
 	ls, err := api.Links()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, l := range ls {
+	for i := range ls {
+		l := &ls[i]
 		add(KindLink, l.Name, l.Labels, have{})
 	}
 	ms, err := api.Machines(nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, m := range ms {
+	for i := range ms {
+		m := &ms[i]
 		// A service's replicas are the service's, and a snapshot's setup machine its own
 		if m.Labels[EntryLabel] == "" {
 			taken[KindMachine+"/"+m.Name] = m.Labels[FleetLabel]
@@ -190,7 +197,8 @@ func current(api API, fleet, inst string) ([]have, map[string]string, error) {
 		// (A daemon from before supervisors has none)
 		return nil, nil, err
 	}
-	for _, s := range sups {
+	for i := range sups {
+		s := &sups[i]
 		add(KindSupervisor, s.Name, s.Labels, have{})
 	}
 	return mine, taken, nil
@@ -548,9 +556,7 @@ func remove(api API, kind, name string) error {
 // instance.
 func (p *Plan) labels(o Object, extra map[string]string) map[string]string {
 	l := map[string]string{}
-	for k, v := range extra {
-		l[k] = v
-	}
+	maps.Copy(l, extra)
 	l[FleetLabel] = p.file.Name
 	l[SpecLabel] = o.Hash
 	if perInstance(o) {
@@ -605,8 +611,10 @@ func (p *Plan) create(api API, build Builder, o Object, logf func(string, ...any
 				return fmt.Errorf("build: %w", err)
 			}
 		}
-		_, err := api.AddTemplate(daemon.AddTemplate{Site: site, Name: o.Name, MaxMachines: s.MaxMachines,
-			Idle: durationOf(s.Idle), Snapshot: s.Snapshot, Egress: s.egress(), Labels: p.labels(o, nil), Health: s.Health.health(), Start: s.start(), RestartApp: s.RestartApp})
+		_, err := api.AddTemplate(daemon.AddTemplate{
+			Site: site, Name: o.Name, MaxMachines: s.MaxMachines,
+			Idle: durationOf(s.Idle), Snapshot: s.Snapshot, Egress: s.egress(), Labels: p.labels(o, nil), Health: s.Health.health(), Start: s.start(), RestartApp: s.RestartApp,
+		})
 		return err
 	case SnapshotSpec:
 		return p.snapshot(api, o, s, logf)
@@ -622,8 +630,10 @@ func (p *Plan) create(api API, build Builder, o Object, logf func(string, ...any
 			}
 			ports = append(ports, port)
 		}
-		_, err := api.AddService(daemon.Service{Name: p.names(o)[0], Template: s.Template, Ports: ports, Min: s.Min, Max: s.Max,
-			Idle: durationOf(s.Idle), Concurrency: s.Concurrency, State: s.State, Health: s.Health.health(), Labels: p.labels(o, s.Labels)})
+		_, err := api.AddService(daemon.Service{
+			Name: p.names(o)[0], Template: s.Template, Ports: ports, Min: s.Min, Max: s.Max,
+			Idle: durationOf(s.Idle), Concurrency: s.Concurrency, State: s.State, Health: s.Health.health(), Labels: p.labels(o, s.Labels),
+		})
 		return err
 	case LinkSpec:
 		l := daemon.Link{Name: p.names(o)[0], Port: s.Port, As: s.As, AsPort: s.AsPort, Labels: p.labels(o, nil)}
@@ -691,7 +701,8 @@ func (p *Plan) snapshot(api API, o Object, s SnapshotSpec, logf func(string, ...
 	if err != nil {
 		return err
 	}
-	for _, m := range ms {
+	for i := range ms {
+		m := &ms[i]
 		if m.Name == setup && m.Labels[FleetLabel] == p.file.Name && m.Labels[EntryLabel] == "" {
 			logf("  %s: left by an earlier apply, removed", setup)
 			if err := api.RemoveMachine(setup); err != nil && !daemon.NotFound(err) {
@@ -702,7 +713,7 @@ func (p *Plan) snapshot(api API, o Object, s SnapshotSpec, logf func(string, ...
 	if _, err := api.Up(daemon.Up{Template: s.Template, Name: setup, Labels: map[string]string{FleetLabel: p.file.Name}}); err != nil {
 		return err
 	}
-	defer api.RemoveMachine(setup)
+	defer func() { _ = api.RemoveMachine(setup) }()
 	before := processes(api, setup)
 	for i, c := range s.Run {
 		logf("  %s: %s", setup, brief(c.Cmd))
@@ -762,7 +773,7 @@ func processes(api API, m string) map[int]proc {
 		return nil
 	}
 	out := map[int]proc{}
-	for _, l := range strings.Split(string(res.Output), "\n") {
+	for l := range strings.SplitSeq(string(res.Output), "\n") {
 		f := strings.SplitN(strings.TrimSpace(l), " ", 3)
 		if len(f) < 3 {
 			continue
@@ -869,7 +880,7 @@ func Down(api API, name string, logf func(string, ...any)) (int, error) {
 // instances share stays.
 func DownInstance(api API, name, inst string, logf func(string, ...any)) (int, error) {
 	if inst == "" {
-		return 0, fmt.Errorf("an instance")
+		return 0, errors.New("an instance")
 	}
 	return down(api, name, inst, logf)
 }

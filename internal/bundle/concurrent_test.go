@@ -12,23 +12,31 @@ import (
 func TestBundlesToOnePathAtOnceEachLandWhole(t *testing.T) {
 	dir := t.TempDir()
 	site := filepath.Join(dir, "site")
-	os.MkdirAll(filepath.Join(site, "system", "filesystem"), 0o755)
-	os.WriteFile(filepath.Join(site, "run.json"), []byte(`{}`), 0o644)
-	os.WriteFile(filepath.Join(site, "system", "state.bin.zst"), bytes.Repeat([]byte("s"), 1<<20), 0o644)
-	os.WriteFile(filepath.Join(site, "system", "filesystem.json"), []byte(`{"fsroot":[]}`), 0o644)
+	if err := os.MkdirAll(filepath.Join(site, "system", "filesystem"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(site, "run.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(site, "system", "state.bin.zst"), bytes.Repeat([]byte("s"), 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(site, "system", "filesystem.json"), []byte(`{"fsroot":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	runtime := filepath.Join(dir, "vm")
-	os.WriteFile(runtime, []byte("#!runtime"), 0o755)
+	if err := os.WriteFile(runtime, []byte("#!runtime"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	out := filepath.Join(dir, "app")
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, err := Write(site, runtime, out)
 			errs <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

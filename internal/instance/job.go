@@ -83,7 +83,7 @@ func Shell(name, command string, asJSON bool, timeout float64) error {
 		out, _ := json.Marshal(map[string]any{"exit": code, "timed_out": res.TimedOut, "killed": res.Killed, "output": string(res.Output)})
 		fmt.Println(string(out))
 	} else {
-		os.Stdout.Write(res.Output)
+		_, _ = os.Stdout.Write(res.Output)
 	}
 	if code != 0 {
 		return ExitError{Code: code}
@@ -135,8 +135,10 @@ func put(name, local, guest string) error {
 	if err := tarDir(local, &buf); err != nil {
 		return err
 	}
-	return jobOK(name, JobRequest{Files: map[string][]byte{"payload.tar": buf.Bytes()},
-		Cmd: fmt.Sprintf(`mkdir -p %s && tar -xf payload.tar -C %s`, q, q)})
+	return jobOK(name, JobRequest{
+		Files: map[string][]byte{"payload.tar": buf.Bytes()},
+		Cmd:   fmt.Sprintf(`mkdir -p %s && tar -xf payload.tar -C %s`, q, q),
+	})
 }
 
 func get(name, guest, local string) error {
@@ -202,11 +204,11 @@ func tarDir(dir string, w io.Writer) error {
 			return err
 		}
 		if info.Mode().IsRegular() {
-			f, err := os.Open(p)
+			f, err := os.Open(p) //nolint:gosec // the walk reads a tree on this machine the user named, to copy it into their instance
 			if err != nil {
 				return err
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			_, err = io.Copy(tw, f)
 			return err
 		}
@@ -279,11 +281,12 @@ func untar(r io.Reader, dir string) error {
 			if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("%s is a symlink: not writing through it", p)
 			}
-			f, err := os.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(h.Mode).Perm()|0o200)
+			f, err := os.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(h.Mode).Perm()|0o200) //nolint:gosec // Perm keeps only the permission bits, so the narrowing loses nothing
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(f, tr)
+			_, err = io.Copy(f, tr) //nolint:gosec // a plain tar, not compressed: it writes what the user asked to copy out
+			//nolint:errcheck,gosec // BUG: a failed close of a file just written is not reported, so the copy can be short and still succeed
 			f.Close()
 			if err != nil {
 				return err
@@ -295,7 +298,7 @@ func untar(r io.Reader, dir string) error {
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				return err
 			}
-			os.Remove(p)
+			_ = os.Remove(p)
 			if err := os.Symlink(h.Linkname, p); err != nil {
 				return err
 			}

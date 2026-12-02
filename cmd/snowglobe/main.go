@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -397,7 +398,7 @@ func main() {
 }
 
 // run runs the command in args (the program's arguments) and returns its exit status.
-func run(args []string) int {
+func run(args []string) int { //nolint:gocyclo // one case per subcommand: a flat dispatch, read top to bottom
 	if len(args) < 1 {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
@@ -425,7 +426,7 @@ func run(args []string) int {
 		err = runWarm(args[1:])
 	case "exec":
 		if len(args) < 3 {
-			err = fmt.Errorf("exec takes an instance name and a command")
+			err = errors.New("exec takes an instance name and a command")
 		} else {
 			err = instance.Exec(args[1], args[2:])
 		}
@@ -433,7 +434,7 @@ func run(args []string) int {
 		err = runSh(args[1:])
 	case "cp":
 		if len(args) != 3 {
-			err = fmt.Errorf("cp takes a source and a destination, one of them name:/path in an instance")
+			err = errors.New("cp takes a source and a destination, one of them name:/path in an instance")
 		} else {
 			err = instance.Copy(args[1], args[2])
 		}
@@ -441,13 +442,13 @@ func run(args []string) int {
 		err = runMCP(args[1:])
 	case "attach":
 		if len(args) != 2 {
-			err = fmt.Errorf("attach takes an instance name")
+			err = errors.New("attach takes an instance name")
 		} else {
 			err = instance.Attach(args[1])
 		}
 	case "stop":
 		if len(args) != 2 {
-			err = fmt.Errorf("stop takes an instance name")
+			err = errors.New("stop takes an instance name")
 		} else {
 			err = instance.Stop(args[1])
 		}
@@ -511,11 +512,10 @@ func run(args []string) int {
 			err = verr
 			break
 		}
-		cmd := exec.Command(vm, args[1:]...)
+		cmd := exec.CommandContext(context.Background(), vm, args[1:]...) //nolint:gosec // snowglobe vm passes the user's arguments to snowglobe-vm, as it is meant to
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if rerr := cmd.Run(); rerr != nil {
-			var x *exec.ExitError
-			if errors.As(rerr, &x) {
+			if x, ok := errors.AsType[*exec.ExitError](rerr); ok {
 				return x.ExitCode()
 			}
 			err = rerr
@@ -527,8 +527,7 @@ func run(args []string) int {
 		return 2
 	}
 
-	var exit instance.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[instance.ExitError](err); ok {
 		// The runtime's own exit status (what a piped session or exec ended with)
 		return exit.Code
 	}
@@ -580,7 +579,7 @@ func runBuild(args []string) error {
 	}
 	if len(positional) != 1 {
 		fs.Usage()
-		return fmt.Errorf("build takes exactly one source: a directory with a Dockerfile, or an image")
+		return errors.New("build takes exactly one source: a directory with a Dockerfile, or an image")
 	}
 	o.Source = positional[0]
 
@@ -619,7 +618,7 @@ func runPWA(args []string) error {
 		return err
 	}
 	if len(positional) != 1 {
-		return fmt.Errorf("pwa takes one built site directory")
+		return errors.New("pwa takes one built site directory")
 	}
 	o.Site = positional[0]
 	if err := pwa.Run(o); err != nil {
@@ -639,9 +638,9 @@ func runPack(args []string) error {
 		return err
 	}
 	if len(positional) != 1 {
-		return fmt.Errorf("pack takes one built site directory")
+		return errors.New("pack takes one built site directory")
 	}
-	site := positional[0]
+	site := positional[0] //nolint:gocritic // the site's path; this function does not use the site package
 	if *out == "" {
 		*out = filepath.Base(filepath.Clean(site)) + ".tar.gz"
 	}
@@ -665,9 +664,9 @@ func runBundle(args []string) error {
 		return err
 	}
 	if len(positional) != 1 {
-		return fmt.Errorf("bundle takes one built site (a directory, a URL or a tarball)")
+		return errors.New("bundle takes one built site (a directory, a URL or a tarball)")
 	}
-	site := positional[0]
+	site := positional[0] //nolint:gocritic // the site's path; this function does not use the site package
 	if *out == "" {
 		*out = filepath.Base(filepath.Clean(site))
 	}
@@ -750,7 +749,7 @@ func runRun(args []string) error {
 
 func runWarm(args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("warm takes a built site and the reads.json files runs recorded")
+		return errors.New("warm takes a built site and the reads.json files runs recorded")
 	}
 	s, err := build.Warm(args[0], args[1:])
 	if err != nil {
@@ -763,7 +762,7 @@ func runWarm(args []string) error {
 
 func runPool(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("pool takes one directory holding the sites to pool")
+		return errors.New("pool takes one directory holding the sites to pool")
 	}
 	stats, err := pool.Run(args[0])
 	if err != nil {
@@ -776,7 +775,7 @@ func runPool(args []string) error {
 
 func runAgentPages(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("agent-pages takes one directory holding the sites")
+		return errors.New("agent-pages takes one directory holding the sites")
 	}
 	runtimes, err := site.WriteAgentPage(args[0])
 	if err != nil {
@@ -785,7 +784,8 @@ func runAgentPages(args []string) error {
 	if len(runtimes) == 0 {
 		return fmt.Errorf("no site built with --agent under %s", args[0])
 	}
-	for _, r := range runtimes {
+	for i := range runtimes {
+		r := &runtimes[i]
 		fmt.Printf("%s/%s/ runs %s (%s)\n", args[0], site.AgentDir, r.Name, r.Title)
 	}
 	return nil
@@ -837,7 +837,7 @@ func runSh(args []string) error {
 		return err
 	}
 	if len(positional) < 2 {
-		return fmt.Errorf("sh takes an instance name and a command")
+		return errors.New("sh takes an instance name and a command")
 	}
 	return instance.Shell(positional[0], strings.Join(positional[1:], " "), *asJSON, *timeout)
 }
@@ -858,7 +858,7 @@ func runMCP(args []string) error {
 	}
 	if *onDaemon {
 		if len(positional) != 0 {
-			return fmt.Errorf("mcp --daemon takes no site: it serves the daemon's")
+			return errors.New("mcp --daemon takes no site: it serves the daemon's")
 		}
 		c, err := daemonClient()
 		if err != nil {
@@ -870,9 +870,9 @@ func runMCP(args []string) error {
 		return (&mcp.Daemon{API: c, Version: version, Build: buildSite}).Stdio()
 	}
 	if len(positional) != 1 {
-		return fmt.Errorf("mcp takes a built site (a directory, a URL or a tarball)")
+		return errors.New("mcp takes a built site (a directory, a URL or a tarball)")
 	}
-	site := positional[0]
+	site := positional[0] //nolint:gocritic // the site's path; this function does not use the site package
 	if *name == "" {
 		*name = fmt.Sprintf("mcp-%d", os.Getpid())
 		// Sessions of their own all log to one place (rotated), not a directory each
@@ -903,10 +903,10 @@ func runMCP(args []string) error {
 		started = true
 	}
 	if started && !*keep {
-		defer instance.Stop(*name)
+		defer func() { _ = instance.Stop(*name) }()
 	}
 	title := site
-	if data, err := os.ReadFile(filepath.Join(site, "run.json")); err == nil {
+	if data, err := os.ReadFile(filepath.Join(site, "run.json")); err == nil { //nolint:gosec // the site the user gave to serve
 		var info struct {
 			Title string `json:"title"`
 		}

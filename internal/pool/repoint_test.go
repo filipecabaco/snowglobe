@@ -11,7 +11,9 @@ import (
 func TestASiteThatCantBeRepointedKeepsItsBlobs(t *testing.T) {
 	root := t.TempDir()
 	site(t, root, "odd", "kernel")
-	os.WriteFile(filepath.Join(root, "odd", "index.html"), []byte(`a page of its own`), 0o644)
+	if err := os.WriteFile(filepath.Join(root, "odd", "index.html"), []byte(`a page of its own`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Run(root); err == nil {
 		t.Fatal("pooled a page with no blob location")
 	}

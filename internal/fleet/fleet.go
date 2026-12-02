@@ -146,11 +146,11 @@ func (c *Command) UnmarshalTOML(v any) error {
 			}
 		}
 		if strings.TrimSpace(c.Cmd) == "" {
-			return fmt.Errorf("run: a command table needs cmd")
+			return errors.New("run: a command table needs cmd")
 		}
 		return nil
 	}
-	return fmt.Errorf("run: a command, as a string or { cmd, timeout }")
+	return errors.New("run: a command, as a string or { cmd, timeout }")
 }
 
 // MarshalJSON gives a command with no timeout of its own as its string, so a file's hashes (and
@@ -224,8 +224,10 @@ func (h *HealthSpec) health() *daemon.Health {
 	if h == nil {
 		return nil
 	}
-	out := &daemon.Health{Cmd: h.Cmd, Interval: durationOf(h.Interval), Timeout: durationOf(h.Timeout), Failures: h.Failures,
-		Grace: durationOf(h.Grace), Heal: h.Heal, HealCmd: h.HealCmd, Drain: durationOf(h.Drain), WaitReady: h.WaitReady}
+	out := &daemon.Health{
+		Cmd: h.Cmd, Interval: durationOf(h.Interval), Timeout: durationOf(h.Timeout), Failures: h.Failures,
+		Grace: durationOf(h.Grace), Heal: h.Heal, HealCmd: h.HealCmd, Drain: durationOf(h.Drain), WaitReady: h.WaitReady,
+	}
 	if h.HTTP != nil {
 		out.HTTP = &daemon.HTTPCheck{Port: h.HTTP.Port, Path: h.HTTP.Path, Status: h.HTTP.Status}
 	}
@@ -328,7 +330,8 @@ func Load(path string) (*File, error) {
 	// A file saved with CRLF line endings (a Windows editor, or git's autocrlf) keeps them inside a
 	// multi-line string, and a \r at the end of a shell line is part of its last word: the commands
 	// get LF endings, as the browser page's reader gives them
-	for n, t := range f.Templates {
+	for n := range f.Templates {
+		t := f.Templates[n]
 		for i, c := range t.Start {
 			t.Start[i].Cmd = strings.ReplaceAll(c.Cmd, "\r\n", "\n")
 		}
@@ -345,6 +348,7 @@ func Load(path string) (*File, error) {
 	return &f, f.check()
 }
 
+//nolint:gocognit,gocyclo // one flat list of the file's rules, each a few lines: splitting it would scatter them
 func (f *File) check() error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
@@ -365,7 +369,8 @@ func (f *File) check() error {
 			bad("%s %q: 1 to 63 letters, digits, - or _", kind, n)
 		}
 	}
-	for n, t := range f.Templates {
+	for n := range f.Templates {
+		t := f.Templates[n]
 		name("template", n)
 		set := 0
 		for _, v := range []string{t.Site, t.Build, t.Snapshot} {
@@ -593,7 +598,8 @@ func (o Object) Key() string { return o.Kind + "/" + o.Name }
 // objects is what the file wants, in an order where each comes after what it is made from.
 func (f *File) objects() ([]Object, error) {
 	var all []Object
-	for n, t := range f.Templates {
+	for n := range f.Templates {
+		t := f.Templates[n]
 		t.Site = f.path(t.Site)
 		if t.Build != "" {
 			t.Build = f.path(t.Build)
@@ -630,18 +636,20 @@ func (f *File) objects() ([]Object, error) {
 	// Mode all: every template reaches every other one's exposed ports by its name
 	if f.mode() == All {
 		for a := range f.Templates {
-			for b, tb := range f.Templates {
+			for b := range f.Templates {
 				if a == b {
 					continue
 				}
-				for _, port := range tb.Expose {
+				for _, port := range f.Templates[b].Expose {
 					n := fmt.Sprintf("all-%s-%s-%d", a, b, port)
 					if !nameRE.MatchString(n) {
 						sum := sha256.Sum256([]byte(n))
 						n = "all-" + hex.EncodeToString(sum[:6])
 					}
-					all = append(all, Object{Kind: KindLink, Name: n, Spec: LinkSpec{From: a, To: b, Port: port, As: b, Mode: All},
-						Deps: []string{KindTemplate + "/" + a, KindTemplate + "/" + b}})
+					all = append(all, Object{
+						Kind: KindLink, Name: n, Spec: LinkSpec{From: a, To: b, Port: port, As: b, Mode: All},
+						Deps: []string{KindTemplate + "/" + a, KindTemplate + "/" + b},
+					})
 				}
 			}
 		}
@@ -735,9 +743,10 @@ func hash(kind string, spec any, deps []string) string {
 // sourceHash is a Dockerfile directory as a build sees it: its files' names, sizes and times.
 func sourceHash(dir string) string {
 	h := sha256.New()
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	// The walk returns no error of its own: every callback returns nil
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // an entry that cannot be read is left out: the hash is a best-effort change detector
 		}
 		if info, err := d.Info(); err == nil {
 			rel, _ := filepath.Rel(dir, p)

@@ -59,10 +59,10 @@ func TestUntarStaysInside(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	outside := t.TempDir()
-	tw.WriteHeader(&tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: outside})
-	tw.WriteHeader(&tar.Header{Name: "link/escaped", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644})
-	tw.Write([]byte("x"))
-	tw.Close()
+	must(t, tw.WriteHeader(&tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: outside}))
+	must(t, tw.WriteHeader(&tar.Header{Name: "link/escaped", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}))
+	mustWrite(t, tw, []byte("x"))
+	must(t, tw.Close())
 	dir := t.TempDir()
 	if err := untar(&buf, dir); err == nil {
 		t.Fatal("a file written through a symlink to outside")
@@ -72,9 +72,9 @@ func TestUntarStaysInside(t *testing.T) {
 	}
 	var ok bytes.Buffer
 	tw = tar.NewWriter(&ok)
-	tw.WriteHeader(&tar.Header{Name: "a/b.txt", Typeflag: tar.TypeReg, Size: 2, Mode: 0o644})
-	tw.Write([]byte("hi"))
-	tw.Close()
+	must(t, tw.WriteHeader(&tar.Header{Name: "a/b.txt", Typeflag: tar.TypeReg, Size: 2, Mode: 0o644}))
+	mustWrite(t, tw, []byte("hi"))
+	must(t, tw.Close())
 	if err := untar(&ok, dir); err != nil {
 		t.Fatal(err)
 	}

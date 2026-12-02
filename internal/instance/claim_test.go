@@ -3,6 +3,7 @@ package instance
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,14 +49,15 @@ while [ ! -e "$stop" ]; do sleep 0.01; done`)
 		}
 	}
 
-	os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600)
+	must(t, os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600))
 	select {
-	case <-done:
+	case err := <-done:
+		t.Logf("the first run ended: %v", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the first run didn't stop")
 	}
 	// Ended, the name is free again
-	if err := runNative(Options{Name: "web", LogDir: t.TempDir()}, fakeSite(t), second, "none", nil); (err != ExitError{Code: 1}) {
+	if err := runNative(Options{Name: "web", LogDir: t.TempDir()}, fakeSite(t), second, "none", nil); !errors.Is(err, ExitError{Code: 1}) {
 		t.Errorf("the name after the first run ended: %v", err)
 	}
 }
@@ -71,7 +73,7 @@ func TestPsLeavesAnInstanceThatIsStarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	if _, err := listNative(); err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +90,12 @@ func TestADetachedRunHoldsItsNameAndItsSite(t *testing.T) {
 	// A site fetched (unpacked) by this process
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	tw.WriteHeader(&tar.Header{Name: "run.json", Mode: 0o644, Size: 2})
-	tw.Write([]byte("{}"))
-	tw.WriteHeader(&tar.Header{Name: "system/filesystem/", Mode: 0o755, Typeflag: tar.TypeDir})
-	tw.Close()
+	must(t, tw.WriteHeader(&tar.Header{Name: "run.json", Mode: 0o644, Size: 2}))
+	mustWrite(t, tw, []byte("{}"))
+	must(t, tw.WriteHeader(&tar.Header{Name: "system/filesystem/", Mode: 0o755, Typeflag: tar.TypeDir}))
+	must(t, tw.Close())
 	archive := filepath.Join(t.TempDir(), "site.tar")
-	os.WriteFile(archive, buf.Bytes(), 0o644)
+	must(t, os.WriteFile(archive, buf.Bytes(), 0o644))
 	site, err := remote.Unpack(archive)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +113,7 @@ while [ ! -e "$stop" ]; do sleep 0.01; done`)
 	if err := runNative(Options{Name: "held", Detach: true, LogDir: t.TempDir()}, site, vm, "none", nil); err != nil {
 		t.Fatal(err)
 	}
-	defer Stop("held")
+	defer func() { _ = Stop("held") }()
 	if data, _ := os.ReadFile(held); strings.TrimSpace(string(data)) != "name site" {
 		t.Errorf("it holds %q", data)
 	}

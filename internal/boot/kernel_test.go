@@ -14,7 +14,7 @@ func kernelConfig(t *testing.T) map[string]string {
 		t.Fatal("kernel.Dockerfile has no snowglobe.config heredoc")
 	}
 	config := map[string]string{}
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok && strings.HasPrefix(k, "CONFIG_") {
 			config[k] = v
 		}

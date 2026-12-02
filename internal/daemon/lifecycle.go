@@ -3,7 +3,7 @@ package daemon
 import (
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,12 +63,16 @@ func (s *Server) used(template string) {
 // MemoryUsed is what the daemon's template servers and machines take now.
 func (s *Server) MemoryUsed() int64 {
 	var total int64
-	for _, t := range s.Templates() {
+	templates := s.Templates()
+	for i := range templates {
+		t := &templates[i]
 		if !t.Asleep {
 			total += s.memOf(t.Pid)
 		}
 	}
-	for _, m := range s.Machines(nil) {
+	machineList := s.Machines(nil)
+	for i := range machineList {
+		m := &machineList[i]
 		total += s.memOf(m.Pid)
 	}
 	return total
@@ -78,7 +82,9 @@ func (s *Server) MemoryUsed() int64 {
 // defaultMachineCost.
 func (s *Server) estimate(t string) int64 {
 	var costs []int64
-	for _, m := range s.Machines(nil) {
+	machineList := s.Machines(nil)
+	for i := range machineList {
+		m := &machineList[i]
 		if m.Template == t {
 			if c := s.memOf(m.Pid); c > 0 {
 				costs = append(costs, c)
@@ -88,7 +94,7 @@ func (s *Server) estimate(t string) int64 {
 	if len(costs) == 0 {
 		return defaultMachineCost
 	}
-	sort.Slice(costs, func(i, j int) bool { return costs[i] < costs[j] })
+	slices.Sort(costs)
 	return costs[len(costs)/2]
 }
 
@@ -204,17 +210,23 @@ func (s *Server) awake(name string) (t *Template, done func(), err error) {
 // machine or job for their idle time.
 func (s *Server) lifecycle() {
 	now := time.Now()
-	for _, m := range s.Machines(nil) {
+	machineList := s.Machines(nil)
+	for i := range machineList {
+		m := &machineList[i]
 		if m.Expires != nil && now.After(*m.Expires) {
-			s.RemoveMachine(m.Name)
+			_ = s.RemoveMachine(m.Name)
 			s.note("machine.expired", "machine "+m.Name, "its time to live is up")
 		}
 	}
 	busy := map[string]bool{}
-	for _, m := range s.Machines(nil) {
+	machineList = s.Machines(nil)
+	for i := range machineList {
+		m := &machineList[i]
 		busy[m.Template] = true
 	}
-	for _, t := range s.Templates() {
+	templates := s.Templates()
+	for i := range templates {
+		t := &templates[i]
 		if t.Idle <= 0 || t.Asleep || busy[t.Name] {
 			continue
 		}
@@ -272,6 +284,6 @@ func (s *Server) sleep(name string) {
 	if !gone(pid, stopGrace) {
 		killGroup(pid, syscall.SIGKILL)
 	}
-	os.RemoveAll(dir)
+	_ = os.RemoveAll(dir)
 	s.note("template.asleep", "template "+name, "asleep, idle %s", time.Duration(t.Idle))
 }

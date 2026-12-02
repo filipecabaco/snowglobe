@@ -134,9 +134,11 @@ func runDaemon(args []string) error {
 			return c, err
 		}, buildSite, policy)
 	}
-	s, err := daemon.New(daemon.Options{Dir: dir, VM: vm, Listen: *listen, Token: token, Memory: budget, Wait: *wait, Logf: logger.Printf, Routes: routes,
+	s, err := daemon.New(daemon.Options{
+		Dir: dir, VM: vm, Listen: *listen, Token: token, Memory: budget, Wait: *wait, Logf: logger.Printf, Routes: routes,
 		Remote: policy, TLSCert: *tlsCert, TLSKey: *tlsKey, Insecure: *insecure, Features: features, Version: version,
-		CacheSize: *sizes["cache-size"], BuildTimeout: *buildTimeout, MaxContext: *sizes["max-context"], MaxArtifact: *sizes["max-artifact"]})
+		CacheSize: *sizes["cache-size"], BuildTimeout: *buildTimeout, MaxContext: *sizes["max-context"], MaxArtifact: *sizes["max-artifact"],
+	})
 	if err != nil {
 		return err
 	}
@@ -241,7 +243,8 @@ func runTemplate(args []string) error {
 			return nil
 		}
 		fmt.Println("NAME\tSITE\tSERVER")
-		for _, t := range ts {
+		for i := range ts {
+			t := &ts[i]
 			server := fmt.Sprintf("pid %d", t.Pid)
 			if t.Asleep {
 				server = "asleep"
@@ -352,7 +355,8 @@ func runSnapshot(args []string) error {
 			return nil
 		}
 		fmt.Println("NAME\tOF\tTEMPLATE\tSIZE\tTAKEN")
-		for _, s := range ss {
+		for i := range ss {
+			s := &ss[i]
 			fmt.Printf("%s\t%s\t%s\t%.1f MB\t%s\n", s.Name, s.Machine, s.Template, float64(s.Bytes)/(1<<20), s.Created.Format("2006-01-02 15:04:05"))
 		}
 	case "rm":
@@ -437,14 +441,17 @@ func runService(args []string) error {
 			return nil
 		}
 		fmt.Println("NAME\tTEMPLATE\tRUNNING\tREPLICAS\tIDLE\tSTATE\tHEALTH\tPORTS")
-		for _, s := range ss {
+		for i := range ss {
+			s := &ss[i]
 			ports := ""
+			var portsSb444 strings.Builder
 			for i, p := range s.Ports {
 				if i > 0 {
-					ports += ", "
+					portsSb444.WriteString(", ")
 				}
-				ports += p.String()
+				portsSb444.WriteString(p.String())
 			}
+			ports += portsSb444.String()
 			health := s.ServiceHealth
 			if health == "" {
 				health = "-"

@@ -9,14 +9,20 @@ import (
 func TestExtendWarmPack(t *testing.T) {
 	system := t.TempDir()
 	blobs := filepath.Join(system, "filesystem")
-	os.MkdirAll(blobs, 0o755)
+	if err := os.MkdirAll(blobs, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// /bin/a (3 bytes), /bin/b (5) and /etc/c (7), as fs2json nodes
 	fs := `{"version":3,"size":15,"fsroot":[
 		["bin",0,0,16877,0,0,[["a",3,0,33188,0,0,"aaaaaaaaaa.bin.zst"],["b",5,0,33188,0,0,"bbbbbbbbbb.bin.zst"]]],
 		["etc",0,0,16877,0,0,[["c",7,0,33188,0,0,"cccccccccc.bin.zst"],["link",4,0,41471,0,0,"/bin/a"]]]]}`
-	os.WriteFile(filepath.Join(system, "filesystem.json"), []byte(fs), 0o644)
+	if err := os.WriteFile(filepath.Join(system, "filesystem.json"), []byte(fs), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, b := range []string{"aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc"} {
-		os.WriteFile(filepath.Join(blobs, b+".bin.zst"), []byte("zstd:"+b), 0o644)
+		if err := os.WriteFile(filepath.Join(blobs, b+".bin.zst"), []byte("zstd:"+b), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// No pack yet: one is made

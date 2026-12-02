@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -86,13 +87,17 @@ func obj(props map[string]any, required ...string) map[string]any {
 }
 
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+
 func num(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
+
 func boolean(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}
 }
+
 func strs(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
+
 func labels() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Labels, key to value"}
 }
@@ -182,11 +187,13 @@ var daemonTools = []map[string]any{
 	tool("stop_instance", "Remove one instance of a fleet: its services, machines and links. What the instances share stays.", obj(map[string]any{"name": str("The fleet"), "instance": str("The instance")}, "name", "instance")),
 	tool("fleet_apply", "Get the daemon to what a fleet file (snowglobe.toml) says: build, create, replace and remove. With step (a key from fleet_plan), only that step.", obj(map[string]any{
 		"file": str("Path to the fleet file on the daemon's host"),
-		"step": str("One step's key (kind/name), from fleet_plan; all of them when not given")}, "file")),
+		"step": str("One step's key (kind/name), from fleet_plan; all of them when not given"),
+	}, "file")),
 	tool("list_fleets", "The fleets the daemon knows, like compose projects: each a snowglobe.toml (added, or written with write_fleet), with how many things of it run and how many steps its plan has.", obj(map[string]any{})),
 	tool("add_fleet", "Add a fleet file (snowglobe.toml) from where it is on the daemon's host.", obj(map[string]any{"file": str("Full path to the fleet file")}, "file")),
 	tool("write_fleet", "Write a fleet's snowglobe.toml (checked first): a new fleet's file goes in the daemon's own directory, an added one's is changed where it is.", obj(map[string]any{
-		"name": str("The fleet"), "text": str("The whole snowglobe.toml")}, "name", "text")),
+		"name": str("The fleet"), "text": str("The whole snowglobe.toml"),
+	}, "name", "text")),
 	tool("read_fleet", "A fleet's snowglobe.toml and its plan: steps with keys, what each is made from, and whether it is ready.", obj(map[string]any{"name": str("The fleet")}, "name")),
 	tool("forget_fleet", "Drop a fleet from the daemon's list; with down, remove everything it made first.", obj(map[string]any{"name": str("The fleet"), "down": boolean("Remove what it made first")}, "name")),
 	tool("graph", "The daemon as a graph: templates, services, machines, snapshots and the host ports that lead in (nodes), and what was made from what, which service each replica serves, which host port goes where and links (edges).", obj(map[string]any{})),
@@ -199,7 +206,8 @@ var daemonTools = []map[string]any{
 		"as_port":   num("The port they connect to (default: port)"),
 		"name":      str("The link's name (default: from-to-port)"),
 		"from_kind": str("machine or template, when a name is both"),
-		"to_kind":   str("machine or service, when a name is both")}, "from", "to", "port")),
+		"to_kind":   str("machine or service, when a name is both"),
+	}, "from", "to", "port")),
 	tool("unlink", "Remove a link: the machines it was for can't reach that name any more (open connections stay).", obj(map[string]any{"name": str("The link")}, "name")),
 }
 
@@ -213,12 +221,14 @@ func (a args) num(k string) float64 {
 	v, _ := a[k].(float64)
 	return v
 }
+
 func (a args) bool(k string, dflt bool) bool {
 	if v, ok := a[k].(bool); ok {
 		return v
 	}
 	return dflt
 }
+
 func (a args) strs(k string) []string {
 	var out []string
 	if vs, ok := a[k].([]any); ok {
@@ -230,6 +240,7 @@ func (a args) strs(k string) []string {
 	}
 	return out
 }
+
 func (a args) labels(k string) map[string]string {
 	m := map[string]string{}
 	if vs, ok := a[k].(map[string]any); ok {
@@ -244,6 +255,7 @@ func (a args) labels(k string) map[string]string {
 	}
 	return m
 }
+
 func (a args) duration(k string) (daemon.Duration, error) {
 	s := a.str(k)
 	if s == "" {
@@ -256,8 +268,9 @@ func (a args) duration(k string) (daemon.Duration, error) {
 	return daemon.Duration(v), nil
 }
 
-// health is a health check argument (nil when it isn't there).
-func (a args) health(k string) (*daemon.Health, error) {
+// health is the health check argument, "health" (nil when it isn't there).
+func (a args) health() (*daemon.Health, error) {
+	const k = "health"
 	h, ok := a[k]
 	if !ok || h == nil {
 		return nil, nil
@@ -265,7 +278,7 @@ func (a args) health(k string) (*daemon.Health, error) {
 	data, _ := json.Marshal(h)
 	var out *daemon.Health
 	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("%s: %v", k, err)
+		return nil, fmt.Errorf("%s: %w", k, err)
 	}
 	return out, nil
 }
@@ -284,6 +297,7 @@ func (d *Daemon) call(name string, raw map[string]any) (string, bool) {
 	return text, false
 }
 
+//nolint:gocognit,gocyclo // One case per tool, each short: the switch is the list of what an agent can do.
 func (d *Daemon) do(name string, a args) (string, error) {
 	api := d.API
 	switch name {
@@ -299,7 +313,8 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		recent := map[string]any{"jobs": 0, "ups": 0}
 		jobs, ups := 0, 0
 		var p95 float64
-		for _, s := range m.Samples {
+		for i := range m.Samples {
+			s := &m.Samples[i]
 			jobs += s.Jobs
 			ups += s.Ups
 			if s.JobMsP95 > p95 {
@@ -316,7 +331,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		health, err := a.health("health")
+		health, err := a.health()
 		if err != nil {
 			return "", err
 		}
@@ -336,7 +351,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		health, err := a.health("health")
+		health, err := a.health()
 		if err != nil {
 			return "", err
 		}
@@ -354,7 +369,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 	case "write_file":
 		p := a.str("path")
 		if !strings.HasPrefix(p, "/") {
-			return "", fmt.Errorf("path must be absolute")
+			return "", errors.New("path must be absolute")
 		}
 		res, err := api.Job(a.str("machine"), control.JobRequest{
 			Files: map[string][]byte{"payload": []byte(a.str("content"))},
@@ -394,7 +409,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		health, err := a.health("health")
+		health, err := a.health()
 		if err != nil {
 			return "", err
 		}
@@ -406,8 +421,10 @@ func (d *Daemon) do(name string, a args) (string, error) {
 			}
 			ports = append(ports, port)
 		}
-		v, err := api.AddService(daemon.Service{Name: a.str("name"), Template: a.str("template"), Ports: ports, Min: int(a.num("min")), Max: int(a.num("max")),
-			Idle: idle, Concurrency: int(a.num("concurrency")), State: a.str("state"), Labels: a.labels("labels"), Health: health})
+		v, err := api.AddService(daemon.Service{
+			Name: a.str("name"), Template: a.str("template"), Ports: ports, Min: int(a.num("min")), Max: int(a.num("max")),
+			Idle: idle, Concurrency: int(a.num("concurrency")), State: a.str("state"), Labels: a.labels("labels"), Health: health,
+		})
 		return asJSON(v), err
 	case "remove_service":
 		return "removed service " + a.str("name"), api.RemoveService(a.str("name"))
@@ -415,7 +432,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		v, err := api.HealService(a.str("name"))
 		return asJSON(v), err
 	case "set_health":
-		health, err := a.health("health")
+		health, err := a.health()
 		if err != nil {
 			return "", err
 		}
@@ -438,11 +455,13 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		if c, ok := a["children"]; ok && c != nil {
 			data, _ := json.Marshal(c)
 			if err := json.Unmarshal(data, &kids); err != nil {
-				return "", fmt.Errorf("children: %v", err)
+				return "", fmt.Errorf("children: %w", err)
 			}
 		}
-		v, err := api.AddSupervisor(daemon.Supervisor{Name: a.str("name"), Strategy: a.str("strategy"), Children: kids, MaxRestarts: int(a.num("max_restarts")),
-			MaxSeconds: window, Labels: a.labels("labels")})
+		v, err := api.AddSupervisor(daemon.Supervisor{
+			Name: a.str("name"), Strategy: a.str("strategy"), Children: kids, MaxRestarts: int(a.num("max_restarts")),
+			MaxSeconds: window, Labels: a.labels("labels"),
+		})
 		return asJSON(v), err
 	case "restart_supervisor":
 		v, err := api.RestartSupervisor(a.str("name"))
@@ -450,8 +469,10 @@ func (d *Daemon) do(name string, a args) (string, error) {
 	case "remove_supervisor":
 		return "removed supervisor " + a.str("name"), api.RemoveSupervisor(a.str("name"))
 	case "build":
-		b, err := api.StartBuild(daemon.BuildRequest{Name: a.str("name"), Source: a.str("source"), Dockerfile: a.str("dockerfile"), Network: a.str("network"),
-			Memory: int(a.num("memory_mb")), CPUs: int(a.num("cpus")), NoTemplate: a.bool("no_template", false)})
+		b, err := api.StartBuild(daemon.BuildRequest{
+			Name: a.str("name"), Source: a.str("source"), Dockerfile: a.str("dockerfile"), Network: a.str("network"),
+			Memory: int(a.num("memory_mb")), CPUs: int(a.num("cpus")), NoTemplate: a.bool("no_template", false),
+		})
 		if err != nil {
 			return "", err
 		}
@@ -518,7 +539,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		var evs []daemon.Event
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		api.Events(ctx, int64(a.num("after")), func(ev daemon.Event) bool { evs = append(evs, ev); return true })
+		_ = api.Events(ctx, int64(a.num("after")), func(ev daemon.Event) bool { evs = append(evs, ev); return true })
 		sort.Slice(evs, func(i, j int) bool { return evs[i].Seq < evs[j].Seq })
 		if len(evs) > 50 {
 			evs = evs[len(evs)-50:]
@@ -570,8 +591,10 @@ func (d *Daemon) do(name string, a args) (string, error) {
 		}
 		return asJSON(ls), nil
 	case "link":
-		l, err := api.AddLink(daemon.Link{Name: a.str("name"), From: a.str("from"), FromKind: a.str("from_kind"), To: a.str("to"), ToKind: a.str("to_kind"),
-			Port: int(a.num("port")), As: a.str("as"), AsPort: int(a.num("as_port"))})
+		l, err := api.AddLink(daemon.Link{
+			Name: a.str("name"), From: a.str("from"), FromKind: a.str("from_kind"), To: a.str("to"), ToKind: a.str("to_kind"),
+			Port: int(a.num("port")), As: a.str("as"), AsPort: int(a.num("as_port")),
+		})
 		if err != nil {
 			return "", err
 		}
@@ -581,7 +604,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 	case "fleet_plan":
 		file := a.str("file")
 		if !filepath.IsAbs(file) {
-			return "", fmt.Errorf("file: a full path")
+			return "", errors.New("file: a full path")
 		}
 		f, err := fleet.Load(file)
 		if err != nil {
@@ -596,7 +619,7 @@ func (d *Daemon) do(name string, a args) (string, error) {
 
 		file := a.str("file")
 		if !filepath.IsAbs(file) {
-			return "", fmt.Errorf("file: a full path")
+			return "", errors.New("file: a full path")
 		}
 		f, err := fleet.Load(file)
 		if err != nil {
@@ -644,7 +667,7 @@ func (d *Daemon) job(a args, req control.JobRequest) (*control.JobResult, error)
 		}
 	}
 	if set != 1 {
-		return nil, fmt.Errorf("give exactly one of machine, template or service")
+		return nil, errors.New("give exactly one of machine, template or service")
 	}
 	switch {
 	case a.str("machine") != "":
@@ -671,7 +694,7 @@ func describeJob(res *control.JobResult) (string, error) {
 	if *res.Status != 0 {
 		return "", fmt.Errorf("%s\n[exit %d]", out, *res.Status)
 	}
-	return fmt.Sprintf("%s\n[exit 0]", out), nil
+	return out + "\n[exit 0]", nil
 }
 
 // describeRun says how a run went: running, or its output and exit status (an error when it failed).

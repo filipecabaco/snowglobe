@@ -32,8 +32,8 @@ func (e *e2e) startDaemon(t *testing.T, flags ...string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		d.Process.Signal(syscall.SIGTERM)
-		d.Wait()
+		_ = d.Process.Signal(syscall.SIGTERM)
+		_ = d.Wait()
 		if t.Failed() {
 			data, _ := os.ReadFile(filepath.Join(dir, "daemon.log"))
 			t.Logf("daemon log:\n%s", data)
@@ -57,7 +57,7 @@ func get(url, want string) (string, time.Duration) {
 	for i := 0; i < 10 && !strings.Contains(body, want); i++ {
 		if resp, err := (&http.Client{Timeout: 20 * time.Second}).Get(url); err == nil {
 			data, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			body = string(data)
 		}
 		if !strings.Contains(body, want) {
@@ -90,7 +90,7 @@ func (e *e2e) daemonFleet(t *testing.T) {
 
 	// cp both ways
 	local := filepath.Join(t.TempDir(), "a.txt")
-	os.WriteFile(local, []byte("from the host\n"), 0o644)
+	must(t, os.WriteFile(local, []byte("from the host\n"), 0o644))
 	e.must(t, 0, "cp", local, "m2:/root/a.txt")
 	back := filepath.Join(t.TempDir(), "b.txt")
 	e.must(t, 0, "cp", "m2:/root/a.txt", back)
@@ -104,7 +104,7 @@ func (e *e2e) daemonFleet(t *testing.T) {
 	for i := 0; i < 10 && !strings.Contains(body, "hello from m1"); i++ {
 		if resp, err := (&http.Client{Timeout: 20 * time.Second}).Get("http://127.0.0.1:" + port[1] + "/"); err == nil {
 			data, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			body = string(data)
 		}
 		if !strings.Contains(body, "hello from m1") {
@@ -188,7 +188,7 @@ func (e *e2e) scaleToZero(t *testing.T) {
 		t.Fatalf("service add: %q", out)
 	}
 	runningNow := func() string {
-		for _, line := range strings.Split(e.must(t, 0, "service", "ls"), "\n") {
+		for line := range strings.SplitSeq(e.must(t, 0, "service", "ls"), "\n") {
 			if f := strings.Split(line, "\t"); f[0] == "web" {
 				return f[2]
 			}
@@ -305,7 +305,7 @@ template = "base"
 count = %d
 `, e.site, count)
 	}
-	os.WriteFile(file, []byte(fleetFile(2)), 0o644)
+	must(t, os.WriteFile(file, []byte(fleetFile(2)), 0o644))
 	out := e.must(t, 0, "apply", "-f", file)
 	for _, want := range []string{"+ template base", "+ snapshot serving", "+ template serving", "+ service web", "+ machine worker"} {
 		if !strings.Contains(out, want) {
@@ -328,7 +328,7 @@ count = %d
 	}
 
 	// A count changed: the workers only
-	os.WriteFile(file, []byte(fleetFile(3)), 0o644)
+	must(t, os.WriteFile(file, []byte(fleetFile(3)), 0o644))
 	if out := e.must(t, 0, "diff", "-f", file); !strings.Contains(out, "~ machine worker (changed)") || strings.Contains(out, "service") {
 		t.Errorf("diff after a change: %q", out)
 	}
@@ -357,7 +357,7 @@ count = %d
 func (e *e2e) links(t *testing.T) {
 	e.startDaemon(t)
 	file := filepath.Join(t.TempDir(), "snowglobe.toml")
-	os.WriteFile(file, []byte(fmt.Sprintf(`name = "e2e-links"
+	must(t, os.WriteFile(file, []byte(fmt.Sprintf(`name = "e2e-links"
 
 [templates.base]
 site = %q
@@ -397,13 +397,13 @@ from = "app"
 to = "wake"
 port = 7000
 as = "wake.internal"
-`, e.site)), 0o644)
+`, e.site)), 0o644))
 	e.must(t, 0, "apply", "-f", file)
 	defer e.run(t, nil, "down", "-f", file)
 
 	through := func(host string) string {
 		var out string
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			out, _ = e.run(t, nil, "sh", "app", "nc -w 10 "+host+" 7000 </dev/null")
 			if strings.HasPrefix(out, "from ") {
 				break
@@ -436,7 +436,7 @@ as = "wake.internal"
 func (e *e2e) randomness(t *testing.T) {
 	e.startDaemon(t)
 	file := filepath.Join(t.TempDir(), "snowglobe.toml")
-	os.WriteFile(file, []byte(fmt.Sprintf(`name = "e2e-random"
+	must(t, os.WriteFile(file, []byte(fmt.Sprintf(`name = "e2e-random"
 
 [templates.base]
 site = %q
@@ -469,7 +469,7 @@ count = 2
 [machines.f]
 template = "fresh"
 count = 2
-`, e.site, e.site)), 0o644)
+`, e.site, e.site)), 0o644))
 	out := e.must(t, 0, "apply", "-f", file)
 	defer e.run(t, nil, "down", "-f", file)
 	// (A child of it that runs as the list is taken, its sleep, may be named too)
@@ -516,7 +516,7 @@ count = 2
 func (e *e2e) restartApp(t *testing.T) {
 	e.startDaemon(t)
 	file := filepath.Join(t.TempDir(), "snowglobe.toml")
-	os.WriteFile(file, []byte(fmt.Sprintf(`name = "e2e-restart"
+	must(t, os.WriteFile(file, []byte(fmt.Sprintf(`name = "e2e-restart"
 
 [templates.kept]
 site = %q
@@ -532,7 +532,7 @@ count = 2
 [machines.f]
 template = "fresh"
 count = 2
-`, e.site, e.site)), 0o644)
+`, e.site, e.site)), 0o644))
 	e.must(t, 0, "apply", "-f", file)
 	defer e.run(t, nil, "down", "-f", file)
 
@@ -550,10 +550,10 @@ count = 2
 		Kernel string `json:"kernel"`
 	}
 	data, _ := os.ReadFile(filepath.Join(e.site, "run.json"))
-	json.Unmarshal(data, &info)
+	_ = json.Unmarshal(data, &info)
 	pid := func(m string) string {
 		out := e.must(t, 0, "exec", m, "echo P$$")
-		for _, w := range strings.Fields(out) {
+		for w := range strings.FieldsSeq(out) {
 			if strings.HasPrefix(w, "P") && len(w) > 1 && w != "P$$" {
 				return w
 			}

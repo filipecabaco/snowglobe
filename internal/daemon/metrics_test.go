@@ -14,15 +14,21 @@ func TestMetricsCountWhatTheDaemonDid(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	d := startDaemon(t, shortTemp(t), Options{Memory: 1 << 30})
 	defer d.stop(t)
-	d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
-	defer d.c.RemoveTemplate("t")
-	d.c.Up(Up{Template: "t", Name: "a"})
-	d.c.Up(Up{Template: "t", Name: "b"})
-	for i := 0; i < 3; i++ {
-		d.c.Job("a", control.JobRequest{Cmd: "x"})
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
 	}
-	d.c.Job("gone", control.JobRequest{Cmd: "x"})
-	d.c.TemplateJob("t", control.JobRequest{Cmd: "x"})
+	defer func() { _ = d.c.RemoveTemplate("t") }()
+	if _, err := d.c.Up(Up{Template: "t", Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.c.Up(Up{Template: "t", Name: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		_, _ = d.c.Job("a", control.JobRequest{Cmd: "x"})
+	}
+	_, _ = d.c.Job("gone", control.JobRequest{Cmd: "x"})
+	_, _ = d.c.TemplateJob("t", control.JobRequest{Cmd: "x"})
 
 	first := d.s.sample()
 	if first.Machines != 2 || first.Templates != 1 || first.Ups != 2 || first.Jobs != 4 || first.MemoryBudget != 1<<30 {
@@ -50,7 +56,7 @@ func TestMetricsCountWhatTheDaemonDid(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	for _, want := range []string{
 		"# TYPE snowglobe_machines gauge\nsnowglobe_machines 2\n",
 		"snowglobe_jobs_total 4\n",
@@ -73,7 +79,7 @@ func TestOnlyTheLastHourOfSamplesIsKept(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	d := startDaemon(t, shortTemp(t), Options{})
 	defer d.stop(t)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		d.s.sample()
 	}
 	if m := d.s.Metrics(time.Time{}); len(m.Samples) != 3 {

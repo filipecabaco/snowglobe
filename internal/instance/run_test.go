@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,8 +50,10 @@ func builtSite(t *testing.T, runJSON string) string {
 
 // noProxy clears the host's proxy settings, which would change a container's network.
 func noProxy(t *testing.T) {
-	for _, v := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
-		"NO_PROXY", "no_proxy", "SSL_CERT_FILE", "ARMLESS_JIT"} {
+	for _, v := range []string{
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+		"NO_PROXY", "no_proxy", "SSL_CERT_FILE", "ARMLESS_JIT",
+	} {
 		t.Setenv(v, "")
 	}
 }
@@ -109,9 +112,9 @@ func TestRunAPooledSiteMountsItsBlobs(t *testing.T) {
 	log := fakeDocker(t, "exit 0")
 	root := t.TempDir()
 	site := filepath.Join(root, "demo")
-	os.MkdirAll(filepath.Join(root, "blobs"), 0o755)
-	os.MkdirAll(site, 0o755)
-	os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"network":"none"}`), 0o644)
+	must(t, os.MkdirAll(filepath.Join(root, "blobs"), 0o755))
+	must(t, os.MkdirAll(site, 0o755))
+	must(t, os.WriteFile(filepath.Join(site, "run.json"), []byte(`{"network":"none"}`), 0o644))
 	if err := Run(Options{Site: site, Name: "p", Detach: true}, "dev"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +128,7 @@ func TestRunAttachedEndsWithTheRunsExitStatus(t *testing.T) {
 	noProxy(t)
 	log := fakeDocker(t, `[ "$1" = run ] && exit 124; exit 0`)
 	err := Run(Options{Site: builtSite(t, `{"network":"none"}`), MaxRuntime: 90 * time.Second}, "dev")
-	if (err != ExitError{Code: 124}) {
+	if !errors.Is(err, ExitError{Code: 124}) {
 		t.Fatalf("got %v", err)
 	}
 	if got := lastCall(t, log); !strings.Contains(got, "--interactive") || !strings.Contains(got, "--max-runtime 90") {
@@ -137,8 +140,8 @@ func TestRunRefuses(t *testing.T) {
 	noProxy(t)
 	fakeDocker(t, "exit 0")
 	pooled := filepath.Join(t.TempDir(), "demo")
-	os.MkdirAll(pooled, 0o755)
-	os.WriteFile(filepath.Join(pooled, "run.json"), []byte(`{"network":"none"}`), 0o644)
+	must(t, os.MkdirAll(pooled, 0o755))
+	must(t, os.WriteFile(filepath.Join(pooled, "run.json"), []byte(`{"network":"none"}`), 0o644))
 	offline := builtSite(t, `{"network":"none"}`)
 	online := builtSite(t, `{"network":"fetch"}`)
 	for _, tc := range []struct {
@@ -262,14 +265,14 @@ func TestExecAndAttachANativeInstance(t *testing.T) {
 	// snowglobe-vm: what it was asked, and exit 3
 	args := filepath.Join(t.TempDir(), "args")
 	st.VM = filepath.Join(t.TempDir(), "snowglobe-vm")
-	os.WriteFile(st.VM, []byte("#!/bin/sh\necho \"$*\" >> '"+args+"'\nexit 3\n"), 0o755)
+	must(t, os.WriteFile(st.VM, []byte("#!/bin/sh\necho \"$*\" >> '"+args+"'\nexit 3\n"), 0o755))
 	if err := writeState(dir, *st); err != nil {
 		t.Fatal(err)
 	}
-	if err := Exec("web", []string{"uname", "-a"}); (err != ExitError{Code: 3}) {
+	if err := Exec("web", []string{"uname", "-a"}); !errors.Is(err, ExitError{Code: 3}) {
 		t.Errorf("exec: %v", err)
 	}
-	if err := Attach("web"); (err != ExitError{Code: 3}) {
+	if err := Attach("web"); !errors.Is(err, ExitError{Code: 3}) {
 		t.Errorf("attach: %v", err)
 	}
 	data, _ := os.ReadFile(args)
@@ -281,14 +284,14 @@ func TestExecAndAttachANativeInstance(t *testing.T) {
 
 func TestExitStatus(t *testing.T) {
 	err := exitStatus(start(t, "sh", "-c", "exit 7").Wait())
-	if (err != ExitError{Code: 7}) || err.Error() != "exit status 7" {
+	if !errors.Is(err, ExitError{Code: 7}) || err.Error() != "exit status 7" {
 		t.Errorf("got %v", err)
 	}
 	if exitStatus(nil) != nil {
 		t.Error("success")
 	}
 	other := os.ErrNotExist
-	if exitStatus(other) != other {
+	if !errors.Is(exitStatus(other), other) {
 		t.Error("other errors pass through")
 	}
 }
@@ -323,7 +326,7 @@ func TestAnAttachedNativeRunEndsWithItsExitStatus(t *testing.T) {
 	t.Setenv("SNOWGLOBE_FAKE_VM", "fail")
 	for _, name := range []string{"", "named"} {
 		o := Options{Name: name, LogDir: t.TempDir(), Publish: []string{"8080:80"}}
-		if err := runNative(o, fakeSite(t), self, "fetch", nil); (err != ExitError{Code: 1}) {
+		if err := runNative(o, fakeSite(t), self, "fetch", nil); !errors.Is(err, ExitError{Code: 1}) {
 			t.Errorf("%q: got %v", name, err)
 		}
 	}

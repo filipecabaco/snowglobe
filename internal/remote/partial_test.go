@@ -3,6 +3,7 @@ package remote
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -13,9 +14,11 @@ func TestAnUnpackCutShortIsNotTakenForASite(t *testing.T) {
 	whole := tarOf(t, map[string]string{"run.json": "{}"})
 	more := tarOf(t, map[string]string{"system/state.bin.zst": "state that never arrives"})
 	// run.json, then the start of a header the archive never finishes
-	cut := append(whole[:len(whole)-1024], more[:100]...)
+	cut := slices.Concat(whole[:len(whole)-1024], more[:100])
 	file := filepath.Join(t.TempDir(), "site.tar")
-	os.WriteFile(file, cut, 0o644)
+	if err := os.WriteFile(file, cut, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := Unpack(file); err == nil {
 		t.Fatal("a cut tarball unpacked")
@@ -29,7 +32,9 @@ func TestAnUnpackCutShortIsNotTakenForASite(t *testing.T) {
 func TestAnUnpackedSiteIsReadableByOthers(t *testing.T) {
 	cacheHome(t)
 	file := filepath.Join(t.TempDir(), "site.tar")
-	os.WriteFile(file, tarOf(t, map[string]string{"run.json": "{}"}), 0o644)
+	if err := os.WriteFile(file, tarOf(t, map[string]string{"run.json": "{}"}), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	dir, err := Unpack(file)
 	if err != nil {
 		t.Fatal(err)

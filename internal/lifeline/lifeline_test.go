@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 		if !Watch(func() { os.Exit(0) }) {
 			os.Exit(3)
 		}
-		os.Stdout.WriteString("ready\n")
+		_, _ = os.Stdout.WriteString("ready\n")
 		time.Sleep(time.Minute)
 		os.Exit(4)
 	}
@@ -30,18 +30,18 @@ func TestMain(m *testing.M) {
 // resetPipe forgets the process-wide lifeline (closing its write end: what ending the process does)
 func resetPipe() {
 	if w != nil {
-		w.Close()
+		_ = w.Close()
 	}
 	if r != nil {
-		r.Close()
+		_ = r.Close()
 	}
-	once, r, w, pipeErr = sync.Once{}, nil, nil, nil
+	once, r, w, errPipe = sync.Once{}, nil, nil, nil
 }
 
 func envOf(cmd *exec.Cmd) (vals []string) {
 	for _, kv := range cmd.Env {
-		if strings.HasPrefix(kv, Env+"=") {
-			vals = append(vals, strings.TrimPrefix(kv, Env+"="))
+		if after, ok := strings.CutPrefix(kv, Env+"="); ok {
+			vals = append(vals, after)
 		}
 	}
 	return
@@ -49,14 +49,14 @@ func envOf(cmd *exec.Cmd) (vals []string) {
 
 func TestPassFdNumbering(t *testing.T) {
 	t.Cleanup(resetPipe)
-	for extra := 0; extra < 3; extra++ {
+	for extra := range 3 {
 		cmd := exec.Command("true")
-		for i := 0; i < extra; i++ {
+		for range extra {
 			f, err := os.Open(os.DevNull)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			t.Cleanup(func() { _ = f.Close() })
 			cmd.ExtraFiles = append(cmd.ExtraFiles, f)
 		}
 		if err := Pass(cmd); err != nil {
@@ -112,13 +112,13 @@ func TestWatchSetsCloexecAndUnsetsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pw.Close()
+	defer func() { _ = pw.Close() }() // closed below too: this one is for a failure before then
 	// dup clears close-on-exec, as an inherited descriptor has it
 	fd, err := syscall.Dup(int(pr.Fd()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pr.Close()
+	_ = pr.Close()
 	if flags, _ := getfd(fd); flags&syscall.FD_CLOEXEC != 0 {
 		t.Fatal("test setup: dup is close-on-exec already")
 	}
@@ -138,7 +138,9 @@ func TestWatchSetsCloexecAndUnsetsEnv(t *testing.T) {
 		t.Fatal("gone called while the write end is open")
 	case <-time.After(100 * time.Millisecond):
 	}
-	pw.Close()
+	if err := pw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-gone:
 	case <-time.After(5 * time.Second):
@@ -147,7 +149,9 @@ func TestWatchSetsCloexecAndUnsetsEnv(t *testing.T) {
 }
 
 func TestWatchWithoutLifeline(t *testing.T) {
-	os.Unsetenv(Env)
+	if err := os.Unsetenv(Env); err != nil {
+		t.Fatal(err)
+	}
 	if Watch(func() {}) {
 		t.Fatal("Watch with no variable")
 	}
@@ -179,7 +183,7 @@ func TestChildExitsWhenParentEnds(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill() })
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	exited := make(chan error, 1)
 	line := make(chan string, 1)
 	go func() {
@@ -203,7 +207,9 @@ func TestChildExitsWhenParentEnds(t *testing.T) {
 	}
 	// What ending this process does: the only write end closes. (The read end this process holds
 	// stays open, as the child's copy does; end-of-file needs only the write end gone.)
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-exited:
 		if err != nil {
