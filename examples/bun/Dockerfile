@@ -9,7 +9,7 @@
 #
 # Bun's own build for arm64 Linux on musl (Alpine's libc), pinned and checked against the release's
 # SHASUMS256.txt. It links libstdc++ and libgcc from Alpine. curl is only for the download.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 ARG BUN_VERSION=1.4.4
 ARG BUN_SHA256=57f01b02ac7113c61c935f28f38c2eab849e3c970dab21f8b640a87b1ef65009

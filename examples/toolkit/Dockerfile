@@ -7,7 +7,7 @@
 #   ./toolkit --workspace DIR --cmd 'sh main.sh'     # DIR/in -> the guest, out/ -> DIR/out
 #
 # examples/toolkit/workflow.exs chains jobs into a workflow (a step's out/ is the next one's in/)
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 RUN apk add --no-cache \
       poppler-utils qpdf \

@@ -6,7 +6,7 @@
 #   snowglobe run dist/apk
 #
 # What gets installed lives in the machine's memory and is gone when it stops.
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 
 ENV LANG=C.UTF-8 PS1='\w # '
 WORKDIR /root

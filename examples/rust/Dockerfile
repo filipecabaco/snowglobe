@@ -7,7 +7,7 @@ WORKDIR /src
 COPY jtab ./
 RUN RUSTFLAGS="-C linker=rust-lld" cargo build --release --locked --target aarch64-unknown-linux-musl
 
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 COPY --from=build /src/target/aarch64-unknown-linux-musl/release/jtab /usr/local/bin/jtab
 
 ENV LANG=C.UTF-8 PS1='\w $ '
