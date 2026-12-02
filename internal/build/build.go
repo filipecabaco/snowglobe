@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,10 @@ type Options struct {
 	// ask for memory_limit_mb (--memory-limits). Off by default: accounting every guest page to
 	// a cgroup costs fork-heavy jobs ~5% in the emulator. cpus_limit and pids_limit need nothing
 	MemoryLimits bool
+	// Compress is the snapshot's compression: "fast" (zstd 3: a 70 MB state in a few tens of
+	// milliseconds, a quarter larger) or "small" (zstd 19: seconds, for a site to publish). By
+	// default small in CI (CI set) and fast otherwise (--compress, SNOWGLOBE_COMPRESS)
+	Compress string
 	// Builder is "docker" (the default: Docker builds and exports the image, the tools image
 	// boots and snapshots it) or "native" (no Docker: the image comes from its registry or an
 	// archive, the boot layer is written rather than built, and snowglobe-vm runs here). Native
@@ -173,6 +178,10 @@ func Run(o Options, version string) error {
 		return fmt.Errorf("--builder %s: docker or native", builder)
 	}
 	nativeBuild := builder == "native"
+	level, err := zstdLevel(o.Compress)
+	if err != nil {
+		return err
+	}
 	for _, a := range o.BuildArgs {
 		if name, _, ok := strings.Cut(a, "="); !ok || name == "" {
 			return fmt.Errorf("--build-arg %q: NAME=VALUE", a)
@@ -332,6 +341,17 @@ func Run(o Options, version string) error {
 		return err
 	}
 
+	// A kernel booted in the tools container on a Mac runs emulated (Docker's Linux VM has no
+	// nested hypervisor); this Mac's own snowglobe-vm boots it in hardware, in seconds, and its
+	// snapshot then goes on in hardware too (internal/tools/runtime/src/hw.rs)
+	nativeBoot := nativeBuild
+	if !nativeBoot && hardwareBootHere() && userProgram(s) == nil {
+		if p, err := native.VM(version, nil); err == nil {
+			vm, nativeBoot = p, true
+			fmt.Printf("    booting with this Mac's snowglobe-vm, in hardware: %s\n", vm)
+		}
+	}
+
 	if err := step("Boot and snapshot", func() error {
 		snapshot := func() error {
 			// The snapshot opens its tunnels natively: one token for the whole boot, fetched
@@ -340,9 +360,9 @@ func Run(o Options, version string) error {
 			if err != nil {
 				return err
 			}
-			if nativeBuild {
+			if nativeBoot {
 				cmd := exec.Command(vm, tools.SnapshotArgs(filepath.Join(out, "system"), s.Memory, s.Ready, s.Exercise,
-					bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, userProgram(s))...)
+					bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, userProgram(s))...)
 				cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 				// It ends with this build, however the build ends (a SIGTERM, a kill -9, the
 				// daemon that started the build stopping): never left booting on its own
@@ -351,7 +371,7 @@ func Run(o Options, version string) error {
 				}
 				return cmd.Run()
 			}
-			return t.Snapshot(out, s.Memory, s.Ready, s.Exercise, bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, userProgram(s))
+			return t.Snapshot(out, s.Memory, s.Ready, s.Exercise, bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, userProgram(s))
 		}
 		return retryStalled(snapshot, os.Stderr)
 	}); err != nil {
@@ -775,6 +795,30 @@ var agentName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 func isDockerfileDir(source string) bool {
 	_, err := os.Stat(filepath.Join(source, "Dockerfile"))
 	return err == nil
+}
+
+// zstdLevel is the snapshot's zstd level for compress ("fast", "small", or "" for CI's choice).
+func zstdLevel(compress string) (int, error) {
+	if compress == "" {
+		compress = "fast"
+		if os.Getenv("CI") != "" {
+			compress = "small"
+		}
+	}
+	switch compress {
+	case "fast":
+		return 3, nil
+	case "small":
+		return 19, nil
+	}
+	return 0, fmt.Errorf("--compress %s: fast or small", compress)
+}
+
+// hardwareBootHere says whether a docker build boots its kernel natively instead of in the tools
+// container: on Apple silicon, where snowglobe-vm runs it with Hypervisor.framework, unless
+// ARMLESS_HV=0 keeps the CPUs emulated (and so the boot in the container).
+func hardwareBootHere() bool {
+	return runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && os.Getenv("ARMLESS_HV") != "0" && os.Getenv("ARMLESS_HV") != "off"
 }
 
 // flattenRootfs streams the image's flattened layers (the boot layer among them) straight into

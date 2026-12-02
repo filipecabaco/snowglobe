@@ -350,7 +350,10 @@ Build flags:
   --memory-limits boot the guest with its kernel's memory cgroup controller, so a job may ask
                   for memory_limit_mb (off: such a job fails, saying so; fork-heavy jobs run
                   ~5% faster). cpus_limit and pids_limit work either way
-  --no-chunks     store every guest file in one blob, however large (default: files of 2 MiB
+  --compress fast|small  the snapshot's compression: fast (seconds quicker, a quarter larger) or
+                  small, for a site to publish (default: small in CI, fast otherwise;
+                  SNOWGLOBE_COMPRESS sets it)
+  --no-chunks    store every guest file in one blob, however large (default: files of 2 MiB
                   and more are split into content-defined chunks, so a read fetches only what it
                   covers and sites share identical chunks; the page then needs armless 0.3.0)
   --agent         make the machine one of the agent page's (snowglobe agent-pages: /agent/,
@@ -560,6 +563,7 @@ func runBuild(args []string) error {
 	fs.IntVar(&o.CPUs, "cpus", 0, "")
 	fs.BoolVar(&o.Sandbox, "sandbox", false, "")
 	fs.BoolVar(&o.MemoryLimits, "memory-limits", false, "")
+	fs.StringVar(&o.Compress, "compress", os.Getenv("SNOWGLOBE_COMPRESS"), "")
 	fs.StringVar(&o.Builder, "builder", os.Getenv("SNOWGLOBE_BUILDER"), "")
 	fs.IntVar(&o.BuildCPUs, "build-cpus", 0, "")
 	fs.BoolVar(&o.NoChunks, "no-chunks", false, "")

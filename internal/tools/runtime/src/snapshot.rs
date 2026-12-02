@@ -63,6 +63,7 @@ const ROWS: u16 = 30;
 
 pub fn main(args: &Args) -> Result<u8, String> {
     let system = PathBuf::from(args.positional.first().ok_or("snapshot needs the system directory")?);
+    set_level(args)?;
     let cpus: usize = args.get("cpus").unwrap_or("1").parse().map_err(|_| "--cpus: not a number")?;
     let build_cpus: usize = match args.get("build-cpus") {
         Some(n) => n.parse().map_err(|_| "--build-cpus: not a number")?,
@@ -93,6 +94,9 @@ pub fn main(args: &Args) -> Result<u8, String> {
     }
     let site = crate::site::Site::system(&system);
     let (mut vm, clock) = machine::new_vm(&spec, &site)?;
+    // In hardware where it can be: a boot in seconds, and a snapshot at the host's counter
+    // frequency, so its runs go on in hardware too (hw.rs)
+    crate::hw::enable_vm(&mut vm);
     vm.board.console_resize(cols, rows);
 
     eprintln!("Booting, please stand by ...");
@@ -280,8 +284,22 @@ pub(crate) fn save(system: &std::path::Path, state: &[u8], boot_seconds: f64, co
     Ok(())
 }
 
+/// The snapshot's zstd level (`--zstd-level`): 19 unless asked, the smallest file for a site that
+/// is published; snowglobe asks 3 for a local build, 200 times faster and a quarter larger.
+static LEVEL: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
+/// Takes `--zstd-level` (1 to 19).
+pub(crate) fn set_level(args: &crate::Args) -> Result<(), String> {
+    if let Some(v) = args.get("zstd-level") {
+        let n: i32 = v.parse().ok().filter(|n| (1..=19).contains(n)).ok_or_else(|| format!("--zstd-level {v}: 1 to 19"))?;
+        let _ = LEVEL.set(n);
+    }
+    Ok(())
+}
+
 fn compress(data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut e = zstd::stream::Encoder::new(Vec::with_capacity(data.len() / 4), 19).map_err(|e| e.to_string())?;
+    let level = *LEVEL.get().unwrap_or(&19);
+    let mut e = zstd::stream::Encoder::new(Vec::with_capacity(data.len() / 4), level).map_err(|e| e.to_string())?;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u32;
     e.multithread(threads).map_err(|e| e.to_string())?;
     e.include_contentsize(true).map_err(|e| e.to_string())?;

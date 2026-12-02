@@ -181,3 +181,17 @@ func DockerAvailable() bool {
 	_, err := exec.LookPath("docker")
 	return err == nil
 }
+
+// HardwareHere says whether sites run natively by default: on Apple silicon, when this
+// snowglobe's snowglobe-vm runs a kernel's CPUs in hardware (Hypervisor.framework; signed, as a
+// release's is), which Docker's Linux VM can't. ARMLESS_HV=0 says no.
+func HardwareHere(version string) bool {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" || os.Getenv("ARMLESS_HV") == "0" || os.Getenv("ARMLESS_HV") == "off" {
+		return false
+	}
+	vm, err := For(version, runtime.GOOS, runtime.GOARCH, nil)
+	if err != nil {
+		return false
+	}
+	return exec.Command(vm, "hw-check").Run() == nil
+}

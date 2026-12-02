@@ -141,6 +141,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo build --release --locked
           strip target/release/snowglobe-vm
+          # After the strip (it drops the signature): Hypervisor.framework needs the entitlement
+          sh sign-macos.sh target/release/snowglobe-vm
           ./target/release/snowglobe-vm sandbox-check
           mkdir -p ../../../vm/darwin_arm64
           cp target/release/snowglobe-vm ../../../vm/darwin_arm64/

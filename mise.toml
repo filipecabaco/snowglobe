@@ -63,6 +63,20 @@ cp -R dist/elixir/xterm dist/xterm
 description = "Serve the site with the demos in dist/ at http://localhost:8000"
 run = "PORT=8000 elixir site/server.exs dist"
 
+# snowglobe-vm from this checkout. On a Mac it is signed for Hypervisor.framework (every cargo build,
+# cargo test included, drops that signature), so a kernel runs in hardware. snowglobe runs it with
+# SNOWGLOBE_VM set to the path this prints
+[tasks.vm]
+description = "Build snowglobe-vm for this machine (on a Mac, signed to run kernels in hardware)"
+run = '''
+set -e
+cd internal/tools/runtime
+cargo build --release --locked
+if [ "$(uname -s)" = Darwin ]; then sh sign-macos.sh; fi
+./target/release/snowglobe-vm hw-check || true
+echo "export SNOWGLOBE_VM=$PWD/target/release/snowglobe-vm"
+'''
+
 [tasks.test]
 description = "Run the tests"
 run = "go test ./... && node --test examples/conduit/server.test.mjs internal/site/sessions.test.cjs internal/site/agent.test.cjs internal/site/machine.test.cjs internal/site/session-ui.test.cjs internal/site/scheduler.test.cjs internal/site/transfer.test.cjs internal/site/orchestrator.test.cjs internal/site/preview.test.cjs internal/site/builder.test.cjs internal/site/studio.test.cjs internal/site/fleet.test.cjs internal/site/memory-debug.test.cjs internal/site/apphost.test.mjs bench/lib.test.mjs bench/server.test.mjs"

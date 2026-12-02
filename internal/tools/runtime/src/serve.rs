@@ -71,6 +71,7 @@ pub fn main(args: &Args, site: Site, socket: &str) -> Result<u8, String> {
     // connection (a driver's state doesn't survive a fork, so not here), through what its sandbox
     // lets the driver reach
     machine::allow_gpu(&mut policy, &site);
+    crate::hw::allow_kvm(&mut policy, &site);
     let sandboxed = sandbox::apply_stage(&policy, sandbox::Stage::Parent)?;
     // The logs, kept by this process and each job it forks (their events say which: `pid`, `job`)
     if let Some(dir) = &log_dir {
@@ -552,6 +553,8 @@ fn machine_child(
     }
     board.seed(&armless::runner::os_entropy());
     machine::enable_jit(&runner, spec.cpus);
+    // In hardware where it can be: the VM is this process's, made after the fork (hw.rs)
+    crate::hw::enable_runner(&runner, spec.cpus);
     let activity = Activity::new(false);
     let host = Arc::new(machine::host(board, site, &spec.network, net, &activity));
     runner.start();
@@ -635,6 +638,8 @@ fn child(
     // Compiling moves to a thread, and a module, of this job's own; what the parent compiled
     // before forking stays (`prewarm`)
     machine::enable_jit(runner, spec.cpus);
+    // In hardware where it can be: the VM is this job's, made after the fork (hw.rs)
+    crate::hw::enable_runner(runner, spec.cpus);
     let activity = Activity::new(false);
     let _host = machine::host(board, site, &spec.network, net, &activity);
     runner.start();
@@ -746,6 +751,7 @@ fn job_policy(_server: &sandbox::Policy, site: &Site, root: &Path, workspace: Op
     }
     let mut p = sandbox::Policy { read, write, socket_dir: None, bind: Vec::new(), network, hidden: vec![root.to_path_buf()] };
     machine::allow_gpu(&mut p, site);
+    crate::hw::allow_kvm(&mut p, site);
     p
 }
 
@@ -1004,8 +1010,10 @@ mod tests {
         let p = job_policy(&server, &site, &root, Some(&ws), true);
         assert!(p.read.contains(&ws) && !p.read.contains(&root), "{:?}", p.read);
         assert!(p.write.contains(&ws) && !p.write.contains(&root), "{:?}", p.write);
-        // Nothing else of what the server writes (the JIT profile cache, its logs) is
-        assert_eq!(p.write, std::slice::from_ref(&ws));
+        // Nothing else of what the server writes (the JIT profile cache, its logs) is; devices
+        // the machine drives (/dev/kvm where there is one, hw.rs) aside
+        let files: Vec<&PathBuf> = p.write.iter().filter(|d| !d.starts_with("/dev")).collect();
+        assert_eq!(files, [&ws]);
         assert_eq!(p.hidden, std::slice::from_ref(&root));
         assert_eq!(p.socket_dir, None);
         assert!(p.network);

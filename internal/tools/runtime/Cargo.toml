@@ -19,7 +19,11 @@ sha2 = "0.10"
 zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }
 
 [features]
-default = ["gpu"]
+default = ["gpu", "hypervisor"]
+# A kernel's CPUs in hardware where the host has a hypervisor armless drives: Hypervisor.framework
+# on Apple silicon (the binary signed with com.apple.security.hypervisor, see sign-macos.sh), KVM
+# on Linux arm64 (/dev/kvm). Elsewhere it compiles to nothing; ARMLESS_HV=0 turns it off (src/hw.rs)
+hypervisor = ["armless/hypervisor"]
 # Sites built with --gpu get the host's GPU (Vulkan, Metal, DX12 or GL through wgpu). Without it
 # their guests find no GPU and use their CPU.
 gpu = ["dep:armless-gpu"]
