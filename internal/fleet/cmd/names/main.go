@@ -39,8 +39,12 @@ func main() {
 			limits[n] = append(limits[n], s.Limit(c).Seconds())
 		}
 	}
-	json.NewEncoder(os.Stdout).Encode(map[string]any{ //nolint:errcheck,gosec // BUG: a failed write of the JSON to stdout still exits 0
+	// What reads this can't tell a half-written answer from a whole one: a failed write fails
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"limits": limits, "name": f.Name, "templates": keys(f.Templates), "snapshots": keys(f.Snapshots),
 		"services": keys(f.Services), "machines": keys(f.Machines), "links": keys(f.Links),
-	})
+	}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }

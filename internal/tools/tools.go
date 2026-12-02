@@ -227,8 +227,10 @@ func extractMembers(archive string, members map[string]string, out string) error
 		}
 		//nolint:gosec // The archives are the ones the tools Dockerfile pins by checksum.
 		_, err = io.Copy(w, tr)
-		//nolint:errcheck,gosec // BUG: a failed close of the file just written goes unnoticed, and the page keeps a short file.
-		w.Close()
+		// A failed close (a full disk) leaves the file short: the page would keep it
+		if cerr := w.Close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
 			return err
 		}
