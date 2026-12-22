@@ -57,6 +57,9 @@ type File struct {
 	Network     NetworkSpec               `toml:"network"`
 	// Where the file is: relative paths in it are from here
 	Dir string `toml:"-"`
+	// Whether the file's writer may have a directory built, checked before it is looked at to plan
+	// (nil: any): another host's fleet is held to the daemon's policy
+	mayBuild func(dir string) error
 }
 
 // TemplateSpec is a template: of a built site, of a Dockerfile directory built first, or of a
@@ -518,7 +521,7 @@ func (f *File) check() error {
 		return err
 	}
 	// A template of a snapshot of a template of a snapshot ... of itself
-	if _, err := f.objects(); err != nil {
+	if _, err := f.objects(false); err != nil {
 		return err
 	}
 	return nil
@@ -595,15 +598,21 @@ type Object struct {
 // Key is how plans name objects: kind/name.
 func (o Object) Key() string { return o.Kind + "/" + o.Name }
 
-// objects is what the file wants, in an order where each comes after what it is made from.
-func (f *File) objects() ([]Object, error) {
+// objects is what the file wants, in an order where each comes after what it is made from. With
+// sources, a build's directory is walked for its hash (to plan with); without, only the file is read.
+func (f *File) objects(sources bool) ([]Object, error) {
 	var all []Object
 	for n := range f.Templates {
 		t := f.Templates[n]
 		t.Site = f.path(t.Site)
 		if t.Build != "" {
 			t.Build = f.path(t.Build)
-			t.Source = sourceHash(t.Build)
+			if sources {
+				var err error
+				if t.Source, err = f.source(t.Build); err != nil {
+					return nil, fmt.Errorf("template %s: build: %w", n, err)
+				}
+			}
 		}
 		o := Object{Kind: KindTemplate, Name: n, Spec: t}
 		if t.Snapshot != "" {
@@ -740,8 +749,21 @@ func hash(kind string, spec any, deps []string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// sourceHash is a Dockerfile directory as a build sees it: its files' names, sizes and times.
-func sourceHash(dir string) string {
+// source is the hash of a directory to build, if the file's writer may have it built.
+func (f *File) source(dir string) (string, error) {
+	if f.mayBuild != nil {
+		if err := f.mayBuild(dir); err != nil {
+			return "", err
+		}
+	}
+	return sourceHash(dir), nil
+}
+
+// sourceHash is hashDir (a variable so that tests see what is walked).
+var sourceHash = hashDir
+
+// hashDir is a Dockerfile directory as a build sees it: its files' names, sizes and times.
+func hashDir(dir string) string {
 	h := sha256.New()
 	// The walk returns no error of its own: every callback returns nil
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {

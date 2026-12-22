@@ -140,8 +140,13 @@ func Kernel(version string) (string, error) {
 		if _, err := os.Stat(dest); err == nil {
 			return dest, nil
 		}
-		if err := native.Download(native.Releases+"/"+version+"/"+name, dest); err == nil {
-			return dest, nil
+		// (A release without one, or out of reach: built here instead)
+		data, err := native.Asset(version, name)
+		if errors.Is(err, native.ErrChecksum) {
+			return "", err
+		}
+		if err == nil {
+			return dest, native.Write(dest, data)
 		}
 	}
 	if !native.DockerAvailable() {

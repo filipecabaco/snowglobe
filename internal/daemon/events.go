@@ -87,10 +87,14 @@ func (e *events) publish(ev Event) {
 	}
 }
 
-// subscribe is the kept events after seq, and a channel of those to come.
+// subscribe is the kept events after seq, and a channel of those to come. A seq this daemon hasn't
+// got to is the last daemon's, whose count was its own: every kept event is after it.
 func (e *events) subscribe(after int64) ([]Event, chan Event) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if after > e.seq {
+		after = 0
+	}
 	var past []Event
 	for _, ev := range e.ring {
 		if ev.Seq > after {

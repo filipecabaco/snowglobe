@@ -120,7 +120,8 @@ func (s *Server) serveLinker(name string, c *net.UnixConn, r *bufio.Reader) {
 		_ = c.Close()
 	}()
 	for {
-		line, err := r.ReadBytes('\n')
+		// No longer than the reader's buffer: a request is an id and a socket's path
+		line, err := r.ReadSlice('\n')
 		if err != nil {
 			return
 		}

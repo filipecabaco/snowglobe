@@ -425,7 +425,7 @@ as = "db.internal"</pre>
 
           <h2 class="h3" id="ui">In a browser: snowglobe ui</h2>
           <p><code>snowglobe ui</code> shows the daemon in your browser, one view at a time:</p>
-          <pre>snowglobe ui                                     <span class="dim"># opens http://127.0.0.1:7777/?token=…</span>
+          <pre>snowglobe ui                                     <span class="dim"># opens http://127.0.0.1:7777/#token=…</span>
 snowglobe ui --start-daemon                      <span class="dim"># starts a detached daemon first if none runs</span></pre>
           <ul>
             <li><b>Overview</b>: the last hour on one time axis (memory against the budget, templates running, jobs
@@ -442,8 +442,9 @@ snowglobe ui --start-daemon                      <span class="dim"># starts a de
           </ul>
           <p>Whatever you select shows its figures and actions, its terminal one click away. Everything the UI does
             goes through the daemon's API, which the CLI and the MCP server use too.</p>
-          <p>It listens on 127.0.0.1 only. The link it prints carries a session token that becomes a cookie, and
-            every request needs it, so other pages you visit can't reach the daemon through it.</p>
+          <p>It listens on 127.0.0.1 only. The link it prints carries a session token in its fragment; the page
+            keeps it for that address and port and sends it with each request to the daemon, which needs it, so
+            other pages you visit (and whatever a machine serves on another port) can't reach the daemon through it.</p>
           <p>The terminal is <a href="https://github.com/coder/ghostty-web">ghostty-web</a>, Ghostty's terminal
             compiled to WebAssembly, joined to the machine's console over a WebSocket. The page is Preact and htm
             (about 7 KB gzipped), served gzipped from inside the binary, with no build step.</p>
@@ -556,7 +557,9 @@ mkdir -p public/app &amp;&amp; tar --zstd -xf app.tar.zst -C public/app    <span
           <ul>
             <li><strong>Over TCP:</strong> <code>--listen ADDR --token-file F</code> also serves it over TCP, to
               requests bearing the token. <code>SNOWGLOBE_DAEMON=http://HOST:PORT</code> with
-              <code>SNOWGLOBE_DAEMON_TOKEN</code> points the CLI at it.</li>
+              <code>SNOWGLOBE_DAEMON_TOKEN</code> points the CLI at it. A request on <code>ADDR</code> reads, changes
+              and applies only the fleet files the daemon wrote and those under a <code>--site-root</code>; a fleet it
+              wrote is held to the same limits whoever applies it, until it is written again on the daemon's host.</li>
             <li><strong>Builds:</strong> <code>POST /v1/builds</code> takes a directory with a Dockerfile (by its full
               path), an image reference, or a Dockerfile's text. It runs <code>snowglobe build</code> (Docker when
               it's there; an image builds natively without it) and makes the result a template.

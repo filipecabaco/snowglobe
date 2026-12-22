@@ -28,7 +28,6 @@ func runSubmit(args []string) error {
 		envs[k] = v
 		return nil
 	})
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	positional, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -56,7 +55,6 @@ func runRuns(args []string) error {
 	fs := flag.NewFlagSet("runs", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
 	wait := fs.Bool("wait", false, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	positional, err := parse(fs, args)
 	if err != nil {
 		return err

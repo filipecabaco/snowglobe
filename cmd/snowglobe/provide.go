@@ -30,7 +30,6 @@ func runProvide(args []string) error {
 	fs.StringVar(&req.Name, "name", "", "")
 	out := fs.String("o", "", "")
 	quiet := fs.Bool("quiet", false, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	positional, err := parse(fs, args)
 	if err != nil {
 		return err

@@ -141,6 +141,10 @@ func put(name, local, guest string) error {
 	})
 }
 
+// What comes back is the guest's to choose, a file or a tree of them, whatever was asked for: so
+// everything is written at the destination the user named, or under it as the guest path's own
+// name. A tree goes into a directory that is there already only when both have one name (a copy
+// run again) or the guest path ends in / or /. (its contents); else, as cp -r, it goes inside.
 func get(name, guest, local string) error {
 	q := shellQuote(guest)
 	res, err := Job(name, JobRequest{Cmd: fmt.Sprintf(
@@ -154,6 +158,9 @@ func get(name, guest, local string) error {
 	if data, ok := res.Out["file"]; ok {
 		if st, err := os.Stat(local); err == nil && st.IsDir() {
 			local = filepath.Join(local, path.Base(guest))
+			if err := notALink(local); err != nil {
+				return err
+			}
 		}
 		return os.WriteFile(local, data, 0o644)
 	}
@@ -161,7 +168,37 @@ func get(name, guest, local string) error {
 	if !ok {
 		return fmt.Errorf("cp %s:%s: nothing came back", name, guest)
 	}
-	return untar(bytes.NewReader(data), local)
+	dest := treeDestination(guest, local)
+	if dest != local {
+		if err := notALink(dest); err != nil {
+			return err
+		}
+	}
+	return untar(bytes.NewReader(data), dest)
+}
+
+// notALink refuses a symlink at p, a name in a directory the user copies into: one that an earlier
+// copy from the guest left there leads where the guest chose.
+func notALink(p string) error {
+	if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink: not writing through it", p)
+	}
+	return nil
+}
+
+// treeDestination is where a directory copied out of the guest is unpacked (see get).
+func treeDestination(guest, local string) string {
+	if st, err := os.Stat(local); err != nil || !st.IsDir() {
+		return local
+	}
+	if strings.HasSuffix(guest, "/") || strings.HasSuffix(guest, "/.") {
+		return local
+	}
+	base := path.Base(path.Clean(guest))
+	if base == filepath.Base(filepath.Clean(local)) || base == ".." || base == "/" {
+		return local
+	}
+	return filepath.Join(local, base)
 }
 
 func jobOK(name string, req JobRequest) error {
@@ -278,8 +315,8 @@ func untar(r io.Reader, dir string) error {
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				return err
 			}
-			if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("%s is a symlink: not writing through it", p)
+			if err := notALink(p); err != nil {
+				return err
 			}
 			f, err := os.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(h.Mode).Perm()|0o200) //nolint:gosec // Perm keeps only the permission bits, so the narrowing loses nothing
 			if err != nil {

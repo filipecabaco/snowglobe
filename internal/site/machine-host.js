@@ -308,7 +308,7 @@
        * its guest had open is over (the machine ended).
        */
       linkIn(cid, kind, bytes) {
-        if (bytes === undefined) return t.call("linkIn", [cid, kind]);
+        if (bytes === undefined || typeof bytes === "number") return t.call("linkIn", bytes === undefined ? [cid, kind] : [cid, kind, bytes]);
         // Only a buffer of its own is handed over whole
         const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && !(typeof SharedArrayBuffer !== "undefined" && bytes.buffer instanceof SharedArrayBuffer);
         const b = own ? bytes : bytes.slice();

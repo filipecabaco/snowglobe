@@ -166,7 +166,7 @@ func TestThePageInChrome(t *testing.T) {
 		}
 	}()
 
-	do("open the link", chromedp.Navigate(base+"/?token="+s.Token), chromedp.WaitVisible(css("#overview-title")))
+	do("open the link", chromedp.Navigate(base+"/#token="+s.Token), chromedp.WaitVisible(css("#overview-title")))
 
 	// Network: the plan's rule, each instance's group, real reaches, the port on what it opens
 	do("network", chromedp.Navigate(base+"/#network"), chromedp.WaitVisible(css(`[data-node="machine:app-2-r1"]`)))

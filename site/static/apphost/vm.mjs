@@ -21,7 +21,7 @@ export async function setupWorker() {
 export class AppHostVm {
   constructor(manifest, {onLog=()=>{}, onStage=()=>{}, onProgress=()=>{}, onError=()=>{}} = {}) {
     this.manifest=manifest; this.onLog=onLog; this.onStage=onStage; this.onProgress=onProgress; this.onError=onError;
-    this.host=null; this.currentJob=null; this.deployed=false;
+    this.host=null; this.currentJob=null; this.deployed=false; this.failure=null;
   }
 
   async boot(signal) {
@@ -47,7 +47,16 @@ export class AppHostVm {
     }});
     this.host=host;
     host.on('progress',event => {if (event.total) this.onProgress('Loading environment · '+Math.round(event.loaded/event.total*100)+'%');});
-    host.on('error',error => {if (error.fatal) {this.host=null; this.deployed=false; this.onError(Error(error.message));}});
+    // The machine is over by itself: its worker died, or it stopped (a CPU crashed, it powered off).
+    // Its worker is ended, so a build waiting on it fails now rather than at its time limit.
+    const over = error => {
+      if (this.host!==host) return;
+      this.host=null; this.deployed=false; this.failure=error;
+      host.destroy().catch(()=>{});
+      this.onError(error);
+    };
+    host.on('error',error => {if (error.fatal) over(Error(error.message));});
+    host.on('stop',({reason,message}) => over(Error(reason==='fault' ? 'The browser VM crashed: '+(message || 'a fault')+'.' : 'The browser VM stopped ('+reason+').')));
     const abort = () => {host.destroy().catch(()=>{});};
     signal.addEventListener('abort',abort,{once:true});
     try {await host.boot(); signal.throwIfAborted(); await host.run(); signal.throwIfAborted();}
@@ -83,6 +92,12 @@ export class AppHostVm {
   }
 
   async build(project,settings,signal) {
+    this.failure=null;
+    try {return await this.buildIn(project,settings,signal);}
+    catch (error) {throw signal.aborted ? error : this.failure ?? error;}
+  }
+
+  async buildIn(project,settings,signal) {
     this.onStage('prepare');
     await this.boot(signal);
     this.onStage('copy');

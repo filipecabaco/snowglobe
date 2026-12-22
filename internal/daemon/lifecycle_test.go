@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -247,5 +248,29 @@ func TestAJobIsGivenUpWhenItsCallerGoes(t *testing.T) {
 	d.s.life.mu.Unlock()
 	if inUse != 0 {
 		t.Errorf("still in use: %d", inUse)
+	}
+}
+
+// A second removal under way when the first is done would take what was started again under the name
+func TestAMachineIsTakenDownOnce(t *testing.T) {
+	d, _ := serviceDaemon(t)
+	d.s.mu.Lock()
+	d.s.st.Machines["b"] = &Machine{Name: "b", Template: "t", Pid: 1 << 30, Socket: filepath.Join(d.dir, "b.sock")}
+	d.s.stopping["b"] = true
+	d.s.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := d.s.takeDown("b"); done <- err }()
+	select {
+	case err := <-done:
+		t.Fatalf("taken down twice at once: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	// The first removal is done: there is nothing left for the second
+	d.s.mu.Lock()
+	delete(d.s.st.Machines, "b")
+	delete(d.s.stopping, "b")
+	d.s.mu.Unlock()
+	if err := <-done; statusOf(err) != 404 {
+		t.Errorf("the second: %v", err)
 	}
 }

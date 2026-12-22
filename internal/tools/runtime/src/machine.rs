@@ -403,15 +403,33 @@ pub fn egress() -> Egress_ {
     }
 }
 
+/// Refuses a tunnel whose URL has a user or password before its host (`user:token@host`): the
+/// request is made of the host, port and path alone, and a URL with more is one no connection is
+/// made to. Said at the start, without repeating them.
+fn no_credentials(spec: &str) -> Result<(), String> {
+    let Some((_, rest)) = spec.split_once("://") else { return Ok(()) };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.rsplit_once('@') {
+        Some((_, host)) => Err(format!(
+            "the URL for {host} has a user or password (user:password@host), which can't be used: \
+             put the token in its path or query if the server takes it there"
+        )),
+        None => Ok(()),
+    }
+}
+
 impl Net {
     /// `--tunnel [HOST:]PORT=URL` (repeatable), `--egress` and `--allow-private`; without --tunnel, the
     /// ones the site was built with (run.json's `tunnels`), if any.
     pub fn from_args(args: &crate::Args, saved: Option<&serde_json::Value>) -> Result<Net, String> {
         let specs = args.all("tunnel");
-        let tunnels = if !specs.is_empty() {
+        let tunnels: Vec<Tunnel> = if !specs.is_empty() {
             specs
                 .iter()
-                .map(|s| Tunnel::parse(s).ok_or_else(|| format!("--tunnel {s}: use [HOST:]PORT=ws://..., wss://... or tcp://HOST:PORT")))
+                .map(|s| {
+                    no_credentials(s).map_err(|e| format!("--tunnel: {e}"))?;
+                    Tunnel::parse(s).ok_or_else(|| format!("--tunnel {s}: use [HOST:]PORT=ws://..., wss://... or tcp://HOST:PORT"))
+                })
                 .collect::<Result<_, _>>()?
         } else {
             saved
@@ -428,6 +446,9 @@ impl Net {
                 .collect::<Option<_>>()
                 .ok_or("run.json: tunnels must be { host, port, url }")?
         };
+        for t in &tunnels {
+            no_credentials(&t.url).map_err(|e| format!("run.json: {e}"))?;
+        }
         // --egress none | https | internet | private (--allow-private is private)
         let egress = match args.get("egress") {
             None | Some("internet") if args.has("allow-private") => Egress_::Private,
@@ -938,6 +959,25 @@ mod tests {
         ] {
             assert!(Net::from_args(&args(&[]), Some(&saved)).is_err(), "{saved}");
         }
+    }
+
+    #[test]
+    fn a_tunnel_with_a_user_or_password_in_its_url_is_refused_without_saying_them() {
+        use armless::native::egress::Target;
+        // Why: the request is made of the URL's host, port and path alone, and no connection to
+        // one with more
+        assert!(Target::parse("wss://me:s3cret@proxy.example/db").is_none());
+        assert!(armless::native::Egress::default().connect("me:s3cret@proxy.example", 80).is_err());
+        for url in ["wss://me:s3cret@proxy.example/db", "ws://s3cret@proxy.example", "tcp://me:s3cret@db:5432"] {
+            let e = Net::from_args(&args(&["--tunnel", &format!("5432={url}")]), None).err().unwrap();
+            assert!(e.starts_with("--tunnel: ") && e.contains("user or password"), "{e}");
+            assert!(!e.contains("s3cret"), "{e}");
+            let saved = serde_json::json!([{ "port": 5432, "url": url }]);
+            let e = Net::from_args(&args(&[]), Some(&saved)).err().unwrap();
+            assert!(e.starts_with("run.json: ") && !e.contains("s3cret"), "{e}");
+        }
+        // An @ past the host is the server's business
+        assert!(Net::from_args(&args(&["--tunnel", "1=wss://proxy.example/db?user=me@corp"]), None).is_ok());
     }
 
     #[test]

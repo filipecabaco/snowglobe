@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"io"
+	"maps"
 	"os"
 	"testing"
 )
@@ -96,4 +97,52 @@ func TestPullLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%s: %d layers, cmd %v", ref, len(img.Layers), img.Config.Config.Cmd)
+}
+
+func TestAHardLinkKeepsItsContentsWhenALaterLayerTakesItsTarget(t *testing.T) {
+	link := func(name, target string) *tar.Header {
+		return &tar.Header{Name: name, Typeflag: tar.TypeLink, Linkname: target, Mode: 0o755}
+	}
+	layer := func(files ...any) Layer {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for _, f := range files {
+			h, _ := f.(*tar.Header)
+			data := ""
+			if h == nil {
+				kv, _ := f.([2]string)
+				h, data = &tar.Header{Name: kv[0], Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(kv[1]))}, kv[1]
+			}
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = tw.Write([]byte(data))
+		}
+		_ = tw.Close()
+		return func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b.Bytes())), nil }
+	}
+	var out bytes.Buffer
+	err := Flatten([]Layer{
+		layer([2]string{"gone", "1"}, link("a", "gone"), link("b", "a"), [2]string{"over", "2"}, link("c", "over"), [2]string{"kept", "3"}, link("d", "kept")),
+		layer([2]string{".wh.gone", ""}, [2]string{"over", "new"}),
+	}, t.TempDir(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for tr := tar.NewReader(&out); ; {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		data, _ := io.ReadAll(tr)
+		got[h.Name] = string(data)
+		if h.Typeflag == tar.TypeLink {
+			got[h.Name] = "-> " + h.Linkname
+		}
+	}
+	want := map[string]string{"a": "1", "b": "1", "over": "new", "c": "2", "kept": "3", "d": "-> kept"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }

@@ -147,12 +147,17 @@
   function linkPipe(core, runtime, port) {
     let over = false;
     let cid = null;
+    // Writes waiting for the page to say they were taken, oldest first: [bytes left, resolve]
+    const waiting = [];
     const s = {
       onconnect: null, ondata: null, onend: null, onclose: null, onerror: null,
       write(bytes) {
         if (over || !bytes?.length) return;
+        const n = bytes.length;
+        const taken = new Promise((resolve) => waiting.push([n, resolve]));
         // A buffer of its own: the worker hands it over
         core.emit("link", { cid, kind: "data", bytes: bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice() });
+        return taken;
       },
       end() { if (!over) core.emit("link", { cid, kind: "end" }); },
       abort() {
@@ -163,7 +168,14 @@
       },
       _hear(kind, bytes) {
         if (over) return;
-        if (kind === "connect") s.onconnect?.();
+        if (kind === "sent") {
+          for (let n = Number(bytes) || 0; n > 0 && waiting.length;) {
+            const took = Math.min(n, waiting[0][0]);
+            n -= took;
+            if (!(waiting[0][0] -= took)) waiting.shift()[1]();
+          }
+        }
+        else if (kind === "connect") s.onconnect?.();
         else if (kind === "data") { if (bytes instanceof Uint8Array) s.ondata?.(bytes); }
         else if (kind === "end" || kind === "close") {
           over = true;
@@ -247,7 +259,10 @@
         else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
         else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
         else return;
-        if (bytes.length) core.emit("link", { cid: this.cid, kind: "data", bytes });
+        // Counted until the page says it was taken ("sent"): armless holds the guest back by it
+        const n = bytes.length; // the bytes are handed over: empty after
+        this.bufferedAmount += n;
+        if (n) core.emit("link", { cid: this.cid, kind: "data", bytes });
       }
 
       /**
@@ -286,8 +301,10 @@
         core._linkDelete(this.cid);
       }
 
-      /** What the page says: connect, data (bytes), end or close (its side is over), error. */
+      /** What the page says: connect, data (bytes), sent (how many of the guest's were taken), end
+       *  or close (its side is over), error. */
       _hear(kind, bytes) {
+        if (kind === "sent") { this.bufferedAmount = Math.max(0, this.bufferedAmount - (Number(bytes) || 0)); return; }
         if (this.readyState === CLOSED) return;
         if (kind === "connect") {
           if (this.readyState !== CONNECTING) return;
@@ -329,14 +346,52 @@
 
   /** The page's fetch() as the guest's network uses it: without the headers in DROPPED, and a link's
    *  name sent to the machine it names (linked). */
-  function guestFetch(url, init, links, base) {
-    url = linked(url, links, base);
+  function guestFetch(url, init, links, base, here = root.location?.href) {
+    const to = linked(url, links, base);
+    // The page's service worker would take this origin's preview/ addresses into any machine, which
+    // only a link's name (rewritten above) may do
+    if (to === url && isPreview(url, here)) return Promise.reject(new TypeError("a machine may not ask for this page's preview/ addresses"));
     if (init?.headers) {
       const headers = new Headers(init.headers);
       for (const name of [...headers.keys()]) if (DROPPED.test(name)) headers.delete(name);
       init = { ...init, headers };
     }
-    return fetch(url, init);
+    // Nor by way of a server's redirect
+    return fetch(to, init).then((r) => {
+      if (!r.redirected || !isPreview(r.url, here)) return r;
+      if (to !== url) {
+        const own = redirectedInLink(r, url, to, init?.method);
+        if (own) return own;
+      }
+      r.body?.cancel?.().catch(() => {});
+      throw new TypeError("a machine may not be redirected to this page's preview/ addresses");
+    });
+  }
+
+  /**
+   * A link's answer that came by a redirect within its own server, said in the link's name: armless
+   * tells the guest of a GET's redirect by the answer's address, which is this page's, and the guest
+   * may not ask for that. Null if the redirect left the link's server (for another machine's).
+   */
+  function redirectedInLink(r, url, to, method = "GET") {
+    const asked = new URL(url);
+    // The link's server at the page: `to` without the path and query asked for
+    const server = to.slice(0, to.length - (asked.pathname + asked.search).length);
+    if (!r.url.startsWith(server + "/")) return null;
+    if (!/^GET$/i.test(method)) return r;
+    if (r.url === to) return Object.defineProperty(r, "redirected", { value: false });
+    r.body?.cancel?.().catch(() => {});
+    return new Response(null, { status: 307, headers: { Location: `http://${asked.host}${r.url.slice(server.length)}` } });
+  }
+
+  /** Is `url` under a preview/ directory of this page's own origin (`here`)? */
+  function isPreview(url, here) {
+    try {
+      const u = new URL(String(url), here);
+      return u.origin === new URL(here).origin && u.pathname.includes("/preview/");
+    } catch {
+      return false;
+    }
   }
 
   // ------------------------------------------------------------------ the warm pack
@@ -387,6 +442,13 @@
   /** The pre-decoded instructions each CPU keeps (armless's predecode_mb, 24 by default), held for
    *  the life of the machine: 8 a CPU saved the Supabase demo 32 MB, its workload no slower. */
   const PREDECODE_MB = 8;
+  /** What the writes of a site with no kernel to its filesystem may keep in this page (armless's
+   *  fs_write_limit_mb, unlimited by default): past it, its writes fail with "no space left", rather
+   *  than the tab running out of memory. Not with a kernel: there the guest's kernel crashes on
+   *  reaching it (armless 0.32.0), so a site sets one itself or has none. It counts what the tree holds beyond the site's filesystem.json, so what
+   *  a restored snapshot (the site's or a save) already wrote counts too. A config's
+   *  fs_write_limit_mb replaces it (null: no limit). */
+  const FS_WRITE_LIMIT_MB = 2048;
   /** The pack's first files (the build read them first), up to this many bytes decompressed, go
    *  into the machine as they arrive; the rest wait in the pack until the guest reads them. Less
    *  than the machine's cache holds, or it drops them before the guest reads them. */
@@ -684,7 +746,8 @@
           const names = links && Object.keys(links).length ? links : null;
           if (allowed.size || names) network.WebSocket = linkSockets(this, allowed, this.WebSocket ?? root.WebSocket, root, names);
         }
-        vm = new this.Armless({ fs_cache_mb: FS_CACHE_MB, predecode_mb: PREDECODE_MB, ...this.config, filesystem, network, warm: undefined, initial_state: url,
+        vm = new this.Armless({ fs_cache_mb: FS_CACHE_MB, predecode_mb: PREDECODE_MB,
+          ...(this.config.filesystem && this.config.user_state ? { fs_write_limit_mb: FS_WRITE_LIMIT_MB } : {}), ...this.config, filesystem, network, warm: undefined, initial_state: url,
           user_state: userState ?? undefined, ...(userState ? { user_asleep_ms: userAsleepMs } : {}), autostart: false });
         this.vm = vm;
         // WebGPU compute for the guest (armless-gpu.js): its connections to gpu.internal:7070

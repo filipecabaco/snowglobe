@@ -16,7 +16,6 @@ func runPorts(args []string) error {
 		fs := flag.NewFlagSet("ports check", flag.ContinueOnError)
 		ip := fs.String("ip", "", "")
 		asJSON := fs.Bool("json", false, "")
-		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 		positional, err := parse(fs, args[1:])
 		if err != nil {
 			return err
@@ -54,7 +53,6 @@ func runPorts(args []string) error {
 	}
 	fs := flag.NewFlagSet("ports", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}

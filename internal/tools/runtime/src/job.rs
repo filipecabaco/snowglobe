@@ -20,6 +20,9 @@
 //! own), waits for it, syncs what it wrote, then prints a marker line with the nonce and its
 //! status. Only that whole line ends the job: a job that prints a marker of its own from what it
 //! can read (`.sg/job.sh`, its id) doesn't end or misreport itself. One job at a time per machine.
+//! Once a job is over, the files left in /sgjob/<id> are emptied (the command file, which holds
+//! its environment, by the launcher too, so the guest keeps no cached copy): a job's workspace
+//! is its own, and nothing in it is for a later one.
 //!
 //! What this can't stop: a job runs as root in the guest, so one set on it can still read the
 //! nonce out of the launcher's memory (/proc/<pid>/mem) or take over the serial line, and forge
@@ -72,6 +75,8 @@ pub struct Request {
     /// time it is killed (the machine goes on), not the process ended, and those count from the
     /// job's start
     pub instance: bool,
+    /// Called as its turn comes: until then it waits behind other jobs (`announce`)
+    pub started: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
@@ -110,14 +115,85 @@ pub(crate) fn stopping() -> bool {
     STOPPING.load(Ordering::SeqCst)
 }
 
-/// A job beside a program with no kernel starts (`ended` when it has answered): wait_idle waits
-/// for it too
-pub(crate) fn begun_beside() {
-    BESIDE.fetch_add(1, Ordering::SeqCst);
+#[cfg(test)]
+thread_local! {
+    /// The `Beside`s of this thread's jobs: other tests' jobs are not in it
+    pub(crate) static BESIDE_HERE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) fn ended_beside() {
-    BESIDE.fetch_sub(1, Ordering::SeqCst);
+/// A job beside a program with no kernel, from its start until this goes, however it ends:
+/// wait_idle waits for it too
+pub(crate) struct Beside(());
+
+impl Beside {
+    pub(crate) fn new() -> Beside {
+        BESIDE.fetch_add(1, Ordering::SeqCst);
+        #[cfg(test)]
+        BESIDE_HERE.with(|n| n.set(n.get() + 1));
+        Beside(())
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        BESIDE.fetch_sub(1, Ordering::SeqCst);
+        #[cfg(test)]
+        BESIDE_HERE.with(|n| n.set(n.get() - 1));
+    }
+}
+
+/// The guest's writes held to a job's disk limit, lifted when this goes: however the job ends.
+/// The limit is the whole filesystem's, so one job with one runs at a time
+pub(crate) struct DiskLimit<B: std::ops::Deref<Target = armless::Board>>(B);
+
+impl<B: std::ops::Deref<Target = armless::Board>> DiskLimit<B> {
+    /// None: the machine has no filesystem to limit
+    pub(crate) fn set(board: B, mb: u64) -> Option<DiskLimit<B>> {
+        board.set_fs_write_limit(Some(mb << 20)).then(|| DiskLimit(board))
+    }
+}
+
+impl<B: std::ops::Deref<Target = armless::Board>> Drop for DiskLimit<B> {
+    fn drop(&mut self) {
+        self.0.set_fs_write_limit(None);
+    }
+}
+
+/// A job's own directory (/sgjob/<id>), emptied (`scrub`) when this goes: however the job ends
+pub(crate) struct JobDir<B: std::ops::Deref<Target = armless::Board>>(pub B, pub String);
+
+impl<B: std::ops::Deref<Target = armless::Board>> Drop for JobDir<B> {
+    fn drop(&mut self) {
+        scrub(&self.0, &self.1);
+    }
+}
+
+/// Empties the files left under `dir`: what a job was given, wrote and printed, and its command
+/// with the secrets in its environment, don't stay in the machine (and its snapshots). The files
+/// keep their inodes: a kernel that has seen them (cache=loose) knows each by its number, and
+/// would take a new file given a freed one for the old. So what it has cached it still has: the
+/// launcher empties the command itself for that. A file also linked from elsewhere is left alone.
+/// No link is followed.
+fn scrub(board: &armless::Board, dir: &str) {
+    use armless::dev::fs;
+    board.with_fs(|f| {
+        let mut stack: Vec<fs::Ino> = f.lookup_path(dir).into_iter().collect();
+        while let Some(d) = stack.pop() {
+            let Ok(entries) = f.list(d) else { continue };
+            for (name, ino) in entries {
+                if name == b"." || name == b".." {
+                    continue;
+                }
+                match f.get(ino).map(|i| (i.mode & fs::S_IFMT, i.nlink, i.size)) {
+                    Some((fs::S_IFDIR, ..)) => stack.push(ino),
+                    Some((fs::S_IFREG, 1, size)) if size > 0 => {
+                        let _ = f.truncate(ino, 0);
+                    },
+                    _ => {},
+                }
+            }
+        }
+    });
 }
 
 /// How long the guest gets to kill a job, once told to
@@ -126,6 +202,16 @@ const KILL_GRACE: Duration = if cfg!(test) { Duration::from_secs(1) } else { Dur
 const SYNC_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(10) };
 /// Output kept in a job's log entry
 const LOGGED_OUTPUT: usize = 64 << 10;
+/// The most of what a job prints that is taken back when it has no output limit of its own
+pub(crate) const OUTPUT_CAP: u64 = 64 << 20;
+/// How long the contents of a file of out/ that hasn't been fetched yet are waited for
+pub(crate) const BLOB_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(10) };
+/// The most a job's out/ is looked through: files, entries of any kind, and the bytes of their
+/// paths, and how long one path is
+const OUT_FILES: usize = 100_000;
+const OUT_ENTRIES: usize = 2 * OUT_FILES;
+const OUT_PATHS: usize = 16 << 20;
+const OUT_PATH: usize = 4096;
 
 /// The instance is stopping: the running job is killed and no other starts.
 pub fn stop_all() {
@@ -378,6 +464,7 @@ if [ -n "$cg" ]; then
   [ -n "$cgnew" ] && rmdir "$cg" 2>/dev/null
 fi
 [ -n "$ro" ] && umount "$wd/in" 2>/dev/null
+[ -h .sg/cmd ] || true 2>/dev/null >.sg/cmd
 sync
 printf '\nSGDONE_%s_%s_%s_%s_%s\n' {id} "$n" "$s" "$k" "$o"
 "#,
@@ -486,89 +573,130 @@ pub(crate) fn read_guest(board: &armless::Board, path: &str, max: Option<u64>) -
         .unwrap_or_default()
 }
 
-/// The regular files under a guest directory, paths relative to it, no more than `max` bytes of
-/// them in all (in path order: what would go past it is left out), and whether any was left out.
-/// Which version of each regular file under a guest directory there is (its inode and the stamp
-/// of its contents), by path relative to it.
 /// A file of out/: its path under it, and its contents
 pub(crate) type OutFile = (String, Vec<u8>);
 
+/// Which version of each regular file under a guest directory there is (its inode and the stamp
+/// of its contents), by path relative to it.
 pub(crate) type Stamps = std::collections::HashMap<String, (u64, u64)>;
+
+/// The regular files under `top`, each with its path relative to it, as far as the bounds on
+/// out/ go: false if anything was left out for them.
+fn walk_files(f: &armless::dev::fs::Fs, top: armless::dev::fs::Ino, mut file: impl FnMut(String, armless::dev::fs::Ino, &armless::dev::fs::Inode)) -> bool {
+    use armless::dev::fs;
+    let (mut files, mut entries_seen, mut path_bytes, mut all) = (0, 0, 0, true);
+    let mut stack = vec![(top, String::new())];
+    while let Some((dir, prefix)) = stack.pop() {
+        let Ok(entries) = f.list(dir) else { continue };
+        for (name, ino) in entries {
+            if name == b"." || name == b".." {
+                continue;
+            }
+            let rel = format!("{prefix}{}", String::from_utf8_lossy(&name));
+            entries_seen += 1;
+            path_bytes += rel.len();
+            if entries_seen > OUT_ENTRIES || path_bytes > OUT_PATHS || files >= OUT_FILES {
+                return false;
+            }
+            if rel.len() > OUT_PATH {
+                all = false;
+                continue;
+            }
+            let Some(i) = f.get(ino) else { continue };
+            match i.mode & fs::S_IFMT {
+                fs::S_IFDIR => stack.push((ino, rel + "/")),
+                fs::S_IFREG => {
+                    files += 1;
+                    file(rel, ino, i);
+                },
+                _ => {},
+            }
+        }
+    }
+    all
+}
 
 /// The regular files under a guest directory now, and which version of each (`Stamps`).
 pub(crate) fn guest_stamps(board: &armless::Board, path: &str) -> Stamps {
-    use armless::dev::fs;
     board
         .with_fs(|f| {
             let mut found = Stamps::new();
-            let Some(top) = f.lookup_path(path) else { return found };
-            let mut stack = vec![(top, String::new())];
-            while let Some((dir, prefix)) = stack.pop() {
-                let Ok(entries) = f.list(dir) else { continue };
-                for (name, ino) in entries {
-                    if name == b"." || name == b".." {
-                        continue;
-                    }
-                    let rel = format!("{prefix}{}", String::from_utf8_lossy(&name));
-                    let Some(i) = f.get(ino) else { continue };
-                    match i.mode & fs::S_IFMT {
-                        fs::S_IFDIR => stack.push((ino, rel + "/")),
-                        fs::S_IFREG => {
-                            found.insert(rel, (ino, i.data_gen));
-                        },
-                        _ => {},
-                    }
-                }
+            if let Some(top) = f.lookup_path(path) {
+                walk_files(f, top, |rel, ino, i| {
+                    found.insert(rel, (ino, i.data_gen));
+                });
             }
             found
         })
         .unwrap_or_default()
 }
 
-/// `read_guest_tree`, leaving out the files that are as they were in `before` (the same inode,
-/// unchanged since): what the job didn't write.
-pub(crate) fn read_guest_tree_since(board: &armless::Board, path: &str, max: u64, before: &Stamps) -> Result<(Vec<OutFile>, bool), String> {
+/// What was taken from a job's out/
+#[derive(Default)]
+pub(crate) struct OutTree {
+    pub files: Vec<OutFile>,
+    /// Some were left out: past the copy limit or the bounds, or their contents not there
+    pub cut: bool,
+    /// The contents that files left out wait on (the site's, not fetched yet): `want_blobs`
+    pub wanted: Vec<String>,
+}
+
+/// The regular files under a guest directory, paths relative to it, no more than `max` bytes of
+/// them in all (in path order: what would go past it is left out), leaving out the ones that are
+/// as they were in `before` (the same inode, unchanged since): what the job didn't write.
+pub(crate) fn read_guest_tree_since(board: &armless::Board, path: &str, max: u64, before: &Stamps) -> OutTree {
     use armless::dev::fs;
     board
         .with_fs(|f| {
-            let Some(top) = f.lookup_path(path) else { return Ok((Vec::new(), false)) };
+            let mut tree = OutTree::default();
+            let Some(top) = f.lookup_path(path) else { return tree };
             // Names and sizes first, so nothing past the limit is read
             let mut found = Vec::new();
-            let mut stack = vec![(top, String::new())];
-            while let Some((dir, prefix)) = stack.pop() {
-                let Ok(entries) = f.list(dir) else { continue };
-                for (name, ino) in entries {
-                    if name == b"." || name == b".." {
-                        continue;
-                    }
-                    let rel = format!("{prefix}{}", String::from_utf8_lossy(&name));
-                    let Some(i) = f.get(ino) else { continue };
-                    match i.mode & fs::S_IFMT {
-                        fs::S_IFDIR => stack.push((ino, rel + "/")),
-                        fs::S_IFREG if before.get(&rel) != Some(&(ino, i.data_gen)) => found.push((rel, ino, i.size)),
-                        _ => {},
-                    }
+            tree.cut = !walk_files(f, top, |rel, ino, i| {
+                if before.get(&rel) != Some(&(ino, i.data_gen)) {
+                    found.push((rel, ino, i.size));
                 }
-            }
+            });
             found.sort();
-            let (mut out, mut total, mut cut) = (Vec::new(), 0u64, false);
+            let mut total = 0u64;
             for (rel, ino, size) in found {
                 if rel.split('/').any(|c| c == "..") {
                     continue;
                 }
                 if total + size > max {
-                    cut = true;
+                    tree.cut = true;
                     continue;
                 }
                 total += size;
                 match f.read_all(ino) {
-                    Ok(data) => out.push((rel, data)),
-                    Err(_) => return Err(format!("{path}/{rel}: contents not loaded")),
+                    Ok(data) => tree.files.push((rel, data)),
+                    Err(e) => {
+                        tree.cut = true;
+                        if let fs::Fail::Need(blobs) = e {
+                            tree.wanted.extend(blobs);
+                        }
+                    },
                 }
             }
-            Ok((out, cut))
+            tree.wanted.sort();
+            tree.wanted.dedup();
+            tree
         })
-        .unwrap_or(Ok((Vec::new(), false)))
+        .unwrap_or_default()
+}
+
+/// `read_guest_tree_since`, waiting a while for contents not fetched yet (a file of the site's
+/// linked or moved into out/); what still isn't there then is left out.
+fn take_out(board: &armless::Board, path: &str, max: u64, before: &Stamps) -> OutTree {
+    let until = Instant::now() + BLOB_WAIT;
+    loop {
+        let tree = read_guest_tree_since(board, path, max, before);
+        if tree.wanted.is_empty() || Instant::now() >= until {
+            return tree;
+        }
+        board.want_blobs(&tree.wanted);
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub fn run(board: &armless::Board, activity: &Arc<Activity>, req: &Request) -> Result<Done, String> {
@@ -576,12 +704,19 @@ pub fn run(board: &armless::Board, activity: &Arc<Activity>, req: &Request) -> R
     if STOPPING.load(Ordering::SeqCst) {
         return Err("the instance is stopping".into());
     }
+    // Its client went as it waited its turn: nothing of it runs
+    if req.cancel.load(Ordering::SeqCst) {
+        return Ok(Done { cancelled: true, ..Done::default() });
+    }
     // The last job left the shell maybe busy: nothing is typed into it until it answers
     if activity.shell_busy.load(Ordering::SeqCst) {
         if !shell_answers(board, activity, SYNC_WAIT) {
             return Err("the guest's shell is not answering".into());
         }
         activity.shell_busy.store(false, Ordering::SeqCst);
+    }
+    if let Some(started) = &req.started {
+        started();
     }
     let limits = &req.limits;
     let begun = Instant::now();
@@ -600,6 +735,8 @@ pub fn run(board: &armless::Board, activity: &Arc<Activity>, req: &Request) -> R
     if given > limits.copy_bytes() {
         return Err(format!("the job's files are {} MB, more than its copy limit ({} MB)", given >> 20, limits.copy_mb));
     }
+    // Emptied however it ends (held until the answer is made)
+    let _dir = JobDir(board, ws.clone());
     let mut files = 0;
     for (rel, data, mode) in &req.files {
         // However it is spelled (`/out/x`, `./out/x`), nothing goes in the job's own directories
@@ -624,11 +761,10 @@ pub fn run(board: &armless::Board, activity: &Arc<Activity>, req: &Request) -> R
     board.fs_write_file(&format!("{ws}/.sg/job.sh"), launcher.as_bytes(), 0o755)?;
     // The disk limit counts what the job writes, from here: its files are in, and its own
     // directories made. Lifted when it ends (an instance's next job has its own)
-    if let Some(mb) = limits.disk_mb {
-        if !board.set_fs_write_limit(Some(mb << 20)) {
-            return Err("disk_limit_mb: the machine has no filesystem to limit".into());
-        }
-    }
+    let _disk = match limits.disk_mb {
+        Some(mb) => Some(DiskLimit::set(board, mb).ok_or("disk_limit_mb: the machine has no filesystem to limit")?),
+        None => None,
+    };
     // What it prints is a file of the guest's too: with a limit of its own (a byte past the
     // output limit, to see it was passed; else as much as the disk limit), outside the disk
     // limit, so a job that fills its disk still says what happened
@@ -746,11 +882,11 @@ pub fn run(board: &armless::Board, activity: &Arc<Activity>, req: &Request) -> R
         }
     }
     if let Some(e) = failed {
-        board.set_fs_write_limit(None);
         log::event("job_end", json!({ "job": id, "error": e }));
         return Err(e);
     }
-    let (output, cut) = read_guest(board, &output_path, limits.output);
+    // (A file's size is the guest's to say, sparse or not: never more than the cap is read)
+    let (output, cut) = read_guest(board, &output_path, Some(limits.output.unwrap_or(OUTPUT_CAP)));
     done.output = output;
     done.output_truncated |= cut;
     if let Some(m) = marker {
@@ -790,13 +926,10 @@ pub fn run(board: &armless::Board, activity: &Arc<Activity>, req: &Request) -> R
     }
     // What it wrote to out/, however it ended (out of time, it keeps what it had), up to the
     // copy limit
-    let (out, out_cut) = read_guest_tree_since(board, &format!("{wd}/out"), limits.copy_bytes(), &before)?;
-    done.out = out;
-    done.out_truncated = out_cut;
+    let tree = take_out(board, &format!("{wd}/out"), limits.copy_bytes(), &before);
+    done.out = tree.files;
+    done.out_truncated = tree.cut;
     done.disk_full = board.fs_write_budget().is_some_and(|b| b.hit);
-    if limits.disk_mb.is_some() {
-        board.set_fs_write_limit(None);
-    }
     done.ms = begun.elapsed().as_millis() as u64;
     let shown = &done.output[..done.output.len().min(LOGGED_OUTPUT)];
     log::event(
@@ -838,6 +971,20 @@ pub(crate) fn watch_cancel(conn: &std::os::unix::net::UnixStream, cancel: Arc<At
         }
         cancel.store(true, Ordering::SeqCst);
     });
+}
+
+/// What tells the client on `conn` that its job's turn has come, if it asked (`"announce": true`):
+/// a line `{"started":true}` before the answer, so that it needn't count the wait behind other
+/// jobs as the job's own time.
+pub(crate) fn announce(request: &serde_json::Value, conn: &std::os::unix::net::UnixStream) -> Option<Box<dyn Fn() + Send + Sync>> {
+    use std::io::Write;
+    if request["announce"] != true {
+        return None;
+    }
+    let conn = conn.try_clone().ok()?;
+    Some(Box::new(move || {
+        let _ = (&conn).write_all(b"{\"started\":true}\n");
+    }))
 }
 
 /// A job whose workspace is a host directory (`--workspace DIR`): its files go in, `out/` comes
@@ -1441,6 +1588,43 @@ mod tests {
         }
 
         #[test]
+        fn a_job_says_when_its_turn_comes_and_one_given_up_on_before_it_never_starts() {
+            use std::io::Read;
+            use std::os::unix::net::UnixStream;
+            let (board, _runner) = testing::machine("job-turn");
+            let activity = Activity::new(false);
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let ahead = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let waiting = |started, cancel: bool| {
+                let mut r = request(vec![], Duration::from_secs(30));
+                r.started = started;
+                r.cancel.store(cancel, Ordering::SeqCst);
+                let (board, activity) = (board.clone(), activity.clone());
+                std::thread::spawn(move || run(&board, &activity, &r).unwrap())
+            };
+            // Its client went as it waited: nothing of it is typed into the machine
+            let gone = waiting(None, true);
+            client.set_nonblocking(true).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(client.read(&mut [0u8; 32]).is_err(), "said before its turn");
+            drop(ahead);
+            assert!(gone.join().unwrap().cancelled);
+            assert_eq!(testing::typed(&board), "");
+
+            assert!(announce(&json!({ "mode": "job" }), &server).is_none());
+            let next = waiting(announce(&json!({ "announce": true }), &server), false);
+            client.set_nonblocking(false).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut line = [0u8; 17];
+            client.read_exact(&mut line).unwrap();
+            assert_eq!(&line, b"{\"started\":true}\n");
+            let mut typed = String::new();
+            let (id, nonce) = start_launcher(&board, &activity, &mut typed);
+            marker(&activity, &id, &nonce, 0, false);
+            assert_eq!(next.join().unwrap().status, Some(0));
+        }
+
+        #[test]
         fn a_job_that_ends_brings_back_its_status_output_and_out() {
             let (board, _runner) = testing::machine("job-ends");
             let activity = Activity::new(false);
@@ -1822,6 +2006,123 @@ mod tests {
             assert_eq!(std::fs::read(dir.join("out/a/b.txt")).unwrap(), b"result");
             assert_eq!(std::fs::read(dir.join("out/c")).unwrap(), b"c");
         }
+
+        /// A job, run while `guest` does in its workspace what it would have, and ends with status 0
+        fn played(board: &Arc<armless::Board>, activity: &Arc<Activity>, req: Request, guest: impl FnOnce(&armless::Board, &str)) -> (String, Done) {
+            let job = {
+                let (board, activity) = (board.clone(), activity.clone());
+                std::thread::spawn(move || run(&board, &activity, &req))
+            };
+            let (id, nonce) = start_launcher(board, activity, &mut String::new());
+            guest(board, &format!("/sgjob/{id}"));
+            marker(activity, &id, &nonce, 0, false);
+            (id, job.join().unwrap().unwrap())
+        }
+
+        /// Makes `to` a hard link to `from`, as `ln` in the guest does
+        fn hard_link(board: &armless::Board, from: &str, dir: &str, name: &str) {
+            board.with_fs(|fs| {
+                let (ino, dir) = (fs.lookup_path(from).unwrap(), fs.lookup_path(dir).unwrap());
+                fs.link(dir, name.as_bytes(), ino, 0).unwrap();
+            });
+        }
+
+        #[test]
+        fn a_job_that_is_over_leaves_nothing_of_itself_in_its_directory() {
+            let (board, _runner) = testing::machine("job-scrub");
+            let activity = Activity::new(false);
+            board.fs_write_file("/keep", b"kept", 0o644).unwrap();
+            let req = request(vec![("in.txt".into(), b"input".to_vec(), 0o644)], Duration::from_secs(30));
+            let (id, done) = played(&board, &activity, req, |board, ws| {
+                board.fs_write_file(&format!("{ws}/out/r"), b"result", 0o644).unwrap();
+                board.fs_write_file(&format!("{ws}/.sg/output"), b"printed", 0o644).unwrap();
+                hard_link(board, "/keep", ws, "linked");
+            });
+            assert_eq!((done.output.as_slice(), done.out), (&b"printed"[..], vec![("r".to_string(), b"result".to_vec())]));
+            let left = board.fs_read_tree(&format!("/sgjob/{id}")).unwrap().unwrap();
+            for name in ["in.txt", ".sg/cmd", ".sg/job.sh", ".sg/output", "out/r"] {
+                let (_, data) = left.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name}: {left:?}"));
+                assert!(data.is_empty(), "{name} left: {:?}", String::from_utf8_lossy(data));
+            }
+            // What is linked from elsewhere is that place's too
+            assert_eq!(read_guest(&board, "/keep", None).0, b"kept");
+        }
+
+        #[test]
+        fn output_with_no_limit_is_taken_back_only_up_to_the_cap() {
+            let (board, _runner) = testing::machine("job-sparse-output");
+            let activity = Activity::new(false);
+            let (_, done) = played(&board, &activity, request(vec![], Duration::from_secs(60)), |board, ws| {
+                board.fs_write_file(&format!("{ws}/.sg/output"), b"", 0o644).unwrap();
+                board.with_fs(|fs| {
+                    let ino = fs.lookup_path(&format!("{ws}/.sg/output")).unwrap();
+                    fs.truncate(ino, 1 << 30).unwrap();
+                });
+            });
+            assert_eq!(done.output.len() as u64, OUTPUT_CAP);
+            assert!(done.output_truncated);
+            assert_eq!(done.status, Some(0));
+        }
+
+        /// A filesystem with /lazy, whose contents (blob "lazy") haven't been fetched
+        const LAZY: &[u8] = br#"{"version":3,"size":3,"fsroot":[["lazy",3,0,33188,0,0,"lazy"]]}"#;
+
+        #[test]
+        fn a_file_of_out_whose_contents_never_come_is_left_out_and_the_job_still_ends() {
+            let (board, _runner) = testing::machine("job-lazy-out");
+            board.load_filesystem(LAZY).unwrap();
+            let activity = Activity::new(false);
+            let mut req = request(vec![], Duration::from_secs(30));
+            req.limits.disk_mb = Some(1);
+            let (_, done) = played(&board, &activity, req, |board, ws| {
+                board.fs_write_file(&format!("{ws}/out/a"), b"made", 0o644).unwrap();
+                hard_link(board, "/lazy", &format!("{ws}/out"), "x");
+            });
+            assert_eq!(done.out, vec![("a".to_string(), b"made".to_vec())]);
+            assert!(done.out_truncated);
+            assert_eq!(done.status, Some(0));
+            assert!(board.fs_write_budget().is_none(), "the job's disk limit is still set");
+        }
+
+        #[test]
+        fn a_file_of_out_whose_contents_are_on_their_way_is_waited_for() {
+            let (board, _runner) = testing::machine("job-lazy-arrives");
+            board.load_filesystem(LAZY).unwrap();
+            let activity = Activity::new(false);
+            let host = board.clone();
+            let fetched = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                host.provide_raw_blob("lazy", b"abc".to_vec()).unwrap();
+            });
+            let (_, done) = played(&board, &activity, request(vec![], Duration::from_secs(30)), |board, ws| {
+                hard_link(board, "/lazy", &format!("{ws}/out"), "x");
+            });
+            fetched.join().unwrap();
+            assert_eq!(done.out, vec![("x".to_string(), b"abc".to_vec())]);
+            assert!(!done.out_truncated);
+        }
+
+        #[test]
+        fn out_is_looked_through_only_so_far() {
+            let (board, _runner) = testing::machine("job-out-bounds");
+            board.fs_write_file("/deep/kept", b"1", 0o644).unwrap();
+            let deep = format!("/deep{}", format!("/{}", "d".repeat(250)).repeat(20));
+            board.fs_write_file(&format!("{deep}/lost"), b"2", 0o644).unwrap();
+            let tree = read_guest_tree_since(&board, "/deep", 1 << 20, &Stamps::new());
+            assert_eq!(tree.files, vec![("kept".to_string(), b"1".to_vec())]);
+            assert!(tree.cut, "a path too long is said to be left out");
+
+            board.fs_mkdir("/many").unwrap();
+            board.with_fs(|fs| {
+                let dir = fs.lookup_path("/many").unwrap();
+                for i in 0..OUT_FILES + 10 {
+                    fs.create(dir, format!("{i}").as_bytes(), 0o100644, 0, 0, 0).unwrap();
+                }
+            });
+            let tree = read_guest_tree_since(&board, "/many", 1 << 20, &Stamps::new());
+            assert!(tree.cut && tree.files.len() <= OUT_FILES, "{} files", tree.files.len());
+            assert!(guest_stamps(&board, "/many").len() <= OUT_FILES);
+        }
     }
 
     /// The launcher, run by this machine's sh as the guest's serial shell runs it: on a terminal
@@ -1960,6 +2261,15 @@ mod tests {
                 }
             }
             found
+        }
+
+        #[test]
+        fn the_command_and_its_secrets_are_emptied_once_it_has_run() {
+            let run = Run::start("scrubs", &[("TOKEN".into(), "s3cret".into())], "echo ${#TOKEN}", None);
+            let (marker, ws) = run.finish();
+            assert_eq!(marker, Some((0, false)));
+            assert_eq!(std::fs::read_to_string(ws.join(".sg/output")).unwrap(), "6\n");
+            assert_eq!(std::fs::read_to_string(ws.join(".sg/cmd")).unwrap(), "");
         }
 
         #[test]

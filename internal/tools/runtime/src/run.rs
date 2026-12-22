@@ -699,6 +699,7 @@ fn serve(session: &Session, stream: UnixStream) {
                     // A machine's job: killed past its limits (the machine goes on), and when its
                     // client goes
                     r.instance = true;
+                    r.started = job::announce(&request, &writer);
                     job::watch_cancel(&writer, r.cancel.clone());
                     job::run(&session.board, &session.activity, &r)
                 })
@@ -1240,6 +1241,23 @@ mod tests {
         assert_eq!(&got, b"bin\r\n");
         drop(client);
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_job_on_the_control_socket_announces_its_turn_only_if_asked_to() {
+        let s = session("run-job-turn", b"~ $ ", vec![]);
+        // This guest runs nothing: the job is out of time, and its shell doesn't come back
+        for (announce, lines) in [(true, 2), (false, 1)] {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let session = s.clone();
+            let t = std::thread::spawn(move || serve(&session, server));
+            let request = json!({ "mode": "job", "cmd": "x", "timeout": 0.1, "announce": announce });
+            client.write_all(format!("{request}\n").as_bytes()).unwrap();
+            let got: Vec<String> = BufReader::new(client).lines().map(|l| l.unwrap()).collect();
+            t.join().unwrap();
+            assert_eq!(got.len(), lines, "{got:?}");
+            assert_eq!(got[0] == r#"{"started":true}"#, announce, "{got:?}");
+        }
     }
 
     #[test]

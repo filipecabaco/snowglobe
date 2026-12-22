@@ -76,7 +76,7 @@
       document.getElementById("session-browser").onclick = () => this.operation(() => this.useBrowser(), "Storage not changed");
       this.select.onchange = () => this.controls();
       document.getElementById("session-open").onclick = () => this.operation(async () => {
-        if (this.select.value === this.active?.id || !confirm("Open this workspace? Changes since the last save will be lost.")) return;
+        if (this.select.value === this.active?.id || !await this.confirm("Changes since the last save will be lost.", { title: "Open this workspace?", yes: "Open" })) return;
         this.progress("Opening workspace…", "Please wait. Your saved workspaces are kept.");
         await this.setActive(this.select.value);
         this.reload();
@@ -88,7 +88,7 @@
       document.addEventListener("keydown", e => {
         // Disabling a busy action can move focus to the body. Handle Escape there too,
         // before xterm consumes it, but leave terminal keys alone when the menu is closed.
-        if (!this.closed && e.key === "Escape" && this.panel.open) {
+        if (!this.closed && !this.asking && e.key === "Escape" && this.panel.open) {
           this.panel.open = false;
           this.panel.querySelector("summary")?.focus();
           e.preventDefault();
@@ -107,6 +107,100 @@
       this.controls();
     }
     reload() { location.reload(); }
+    /** A modal dialog in the page (class sg-ask), focus on its safe choice, or on its field when it
+     *  asks for text (`value`). Resolves true, or the text, for the confirming choice; else false,
+     *  or null. */
+    dialog(text, { title, yes = "OK", no = "Cancel", danger = false, value } = {}) {
+      return new Promise((resolve) => {
+        const asks = value !== undefined;
+        const make = (tag, textContent = "", className = "") => Object.assign(document.createElement(tag), { textContent, className });
+        const dialog = make("dialog", "", "sg-ask");
+        dialog.setAttribute("aria-labelledby", "sg-ask-title");
+        dialog.setAttribute("aria-describedby", "sg-ask-text");
+        const heading = Object.assign(make("h2", title), { id: "sg-ask-title" });
+        const about = Object.assign(make("p", text), { id: "sg-ask-text" });
+        const field = asks ? Object.assign(make("input"), { type: "text", value, maxLength: 100 }) : null;
+        field?.setAttribute("aria-labelledby", "sg-ask-text");
+        field?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); dialog.close("yes"); } });
+        const row = make("div", "", "sg-ask-actions");
+        const button = (label, answer, className) => {
+          const b = Object.assign(make("button", label, className), { type: "button" });
+          b.addEventListener("click", () => dialog.close(answer));
+          row.append(b);
+          return b;
+        };
+        const cancel = button(no, "no", "sg-ask-no");
+        button(yes, "yes", danger ? "sg-ask-yes sg-ask-danger" : "sg-ask-yes");
+        dialog.append(heading, about, ...(field ? [field] : []), row);
+        dialog.addEventListener("close", () => {
+          this.asking = false;
+          dialog.remove();
+          const agreed = dialog.returnValue === "yes";
+          resolve(asks ? (agreed ? field.value : null) : agreed);
+        });
+        this.asking = true;
+        document.body.append(dialog);
+        dialog.showModal();
+        (field ?? cancel).focus();
+      });
+    }
+    confirm(text, { title = "Are you sure?", ...options } = {}) { return this.dialog(text, { title, ...options }); }
+    prompt(text, value, { title = "New workspace", ...options } = {}) { return this.dialog(text, { title, ...options, value }); }
+    /** Buttons under the hint, for what can be done about a workspace that can't go on. */
+    offer(actions) {
+      if (!this.actions) {
+        this.actions = document.createElement("div");
+        this.actions.className = "session-offer";
+        this.hint.after(this.actions);
+      }
+      this.actions.replaceChildren(...actions.map(([label, run]) => {
+        const b = Object.assign(document.createElement("button"), { type: "button", textContent: label });
+        b.addEventListener("click", run);
+        return b;
+      }));
+    }
+    downloadOffer(label) { return [label, () => this.operation(() => this.exportSession(), "Backup not created")]; }
+    /**
+     * The machine said something failed. Once it runs (`running`), a failure is its own to say
+     * ("stop", when it is over): nothing is done here, above all no reload, which would lose what
+     * was done since the last save. Before that, a stale copy (an offline cache from an earlier
+     * build) is the likely cause: start over from the network (`refresh`), once. Returns the page's
+     * status, [state, text], or null to leave it.
+     */
+    startFailure(error, { running, refresh }) {
+      if (running) { console.warn("snowglobe:", error.message || error); return null; }
+      const key = "snowglobe-refreshed:" + this.scope;
+      let retried = false;
+      try { retried = sessionStorage.getItem(key) === "1"; } catch {}
+      if (!retried) {
+        try { sessionStorage.setItem(key, "1"); } catch {}
+        refresh();
+        return ["loading", "refreshing"];
+      }
+      this.blocked = true;
+      this.message("Workspace could not start", true, "Your saves are kept. Choose Backup file to download a saved copy, or open Saved workspaces to start fresh.", error.message);
+      this.controls();
+      return ["error", `failed: ${error.message || error}`];
+    }
+    /** The machine stopped by itself, for good: nothing more is saved (a save now would replace the
+     *  last good one with its end), and the last save is offered. Returns [state, text]. */
+    stopped({ reason, code, message }, { user } = {}) {
+      const crash = reason === "fault" ? message || "a fault" : null;
+      this.blocked = true;
+      clearTimeout(this.timer);
+      this.timer = null;
+      const what = user ? "program" : "machine";
+      const title = crash ? `The ${what} crashed` : reason === "exit" ? "The program exited"
+        : reason === "poweroff" ? "The machine powered off" : `The ${what} stopped`;
+      const saved = !!this.active?.savedAt;
+      this.ended = () => this.message(title, !!crash,
+        `${crash ? `Crashed: ${crash}. ` : ""}Saving is off, so your last save is kept. ${saved ? "Restart from it, or download it." : "Restart to begin again."}`);
+      this.ended();
+      this.offer([[saved ? "Restart from last save" : "Restart", () => this.reload()], ...(saved ? [this.downloadOffer("Download last save")] : [])]);
+      this.controls();
+      return crash ? ["error", `crashed: ${crash}`]
+        : ["stopped", reason === "exit" ? `exited (${code})` : reason === "poweroff" ? "powered off" : `stopped (${reason})`];
+    }
     idleHint() {
       if (!this.store || this.blocked) return "Automatic saving unavailable. Open Save / restore for recovery or a backup.";
       return this.settings.autosave
@@ -184,7 +278,10 @@
     async operation(fn, failure = "Not saved") {
       if (this.busy || this.closed) return;
       this.busy = true;
+      // Disabled while this runs, which drops its focus: given back after, if nothing else took it
+      const opener = document.activeElement;
       this.controls();
+      const ended = this.ended;
       try { await fn(); }
       catch (e) {
         if (e instanceof WebAssembly.RuntimeError) {
@@ -200,7 +297,10 @@
       finally {
         this.busy = false;
         if (this.working && !this.closed) this.savedMessage();
+        // The machine stopped while this ran: say so again, over what this said
+        if (this.ended !== ended) this.ended();
         this.controls();
+        if (!this.closed && opener && (!document.activeElement || document.activeElement === document.body)) opener.focus();
       }
     }
     async prepare() {
@@ -245,7 +345,9 @@
         if (saved && !S.compatible(saved, this.config)) {
           this.blocked = true;
           this.message("Saved work needs its original demo", true,
-            "This demo has changed. Download your previous backup or start fresh. Your saved work is kept.");
+            "This demo was updated since your work was saved, so it can't be restored here. Download it as a backup, or start fresh. Your saved work is kept either way.");
+          this.offer([this.downloadOffer("Download backup"),
+            ["Start fresh", () => this.operation(() => this.startFresh(), "Workspace not changed")]]);
           this.controls();
           return false;
         }
@@ -356,6 +458,8 @@
       try {
         await paint();
         if (this.closed) throw new DOMException("The page is closing", "AbortError");
+        // Stopped since this save was asked for: its end isn't saved over the last good save
+        if (this.ended) throw new Error("The machine stopped");
         snap = await S.capture(this.vm, () => {
           console = new Blob(this.records); revision = this.revision;
           this.records = [console]; // compact the tape's record list without dropping bytes
@@ -449,10 +553,10 @@
     startFresh() { return this.newSession(`Workspace ${new Date().toLocaleString()}`); }
     async newSession(name) {
       const named = name === undefined;
-      if (named) name = prompt("Workspace name (up to 100 characters):", "My workspace");
+      if (named) name = await this.prompt("Workspace name (up to 100 characters):", "My workspace", { yes: "Create" });
       if (name === null) return;
       if (!name.trim() || name.trim().length > 100) throw new Error("Choose a name between 1 and 100 characters");
-      if ((this.vm || this.active?.savedAt || !named) && !confirm("Start a fresh workspace? Unsaved changes will be lost. Your saved work is kept under Saved workspaces.")) return;
+      if ((this.vm || this.active?.savedAt || !named) && !await this.confirm("Unsaved changes will be lost. Your saved work is kept under Saved workspaces.", { title: "Start a fresh workspace?", yes: "Start fresh" })) return;
       this.progress("Starting fresh workspace…", "Please wait. Previous saved workspaces are kept.");
       // Save the name independently until its first checkpoint exists.
       const settings = { ...this.settings, active: newID(), pendingName: name.trim() };
@@ -461,7 +565,7 @@
       this.reload();
     }
     async deleteSession() {
-      if (!confirm(`Delete the saved workspace “${this.active.name}”? This cannot be undone. Other workspaces are kept.`)) return;
+      if (!await this.confirm("This cannot be undone. Other workspaces are kept.", { title: `Delete the saved workspace “${this.active.name}”?`, yes: "Delete", no: "Keep it", danger: true })) return;
       this.progress("Deleting saved workspace…", "Please wait. Other saved workspaces are kept.");
       await this.store.remove(this.active.id);
       delete this.settings.active;
@@ -476,7 +580,8 @@
      * Nothing saves after it starts (blocked), and the page starts over from the site's own state.
      */
     async clearAll() {
-      if (!confirm("Delete everything this page stored in this browser? Every saved workspace of this page, its settings and its offline copy are deleted. This cannot be undone: download a backup first to keep one. Files in a folder you chose for saves are kept.")) return;
+      if (!await this.confirm("Every saved workspace of this page, its settings and its offline copy are deleted. This cannot be undone: download a backup first to keep one. Files in a folder you chose for saves are kept.",
+        { title: "Delete everything this page stored in this browser?", yes: "Delete everything", no: "Keep it", danger: true })) return;
       this.blocked = true;
       clearTimeout(this.timer);
       this.timer = null;
@@ -500,7 +605,7 @@
       if (!filename || filename.length > 120 || /[<>:"/\\|?*\x00-\x1f]/.test(filename)) throw new Error("Choose a filename without slashes or special characters");
       if (!filename.toLowerCase().endsWith(".snowglobe")) filename += ".snowglobe";
       this.progress("Preparing backup…", this.workHint());
-      const c = this.vm && !this.blocked ? await this.checkpoint("Preparing backup") : await this.store.get(this.active.id);
+      const c = this.vm && !this.blocked ? await this.checkpoint("Preparing backup") : await this.store?.get(this.active.id);
       if (!c) throw new Error("No saved version to download");
       this.progress("Preparing backup file…", this.workHint());
       const url = URL.createObjectURL(await S.encodeBackup(c));
@@ -516,7 +621,7 @@
       const c = await S.decodeBackup(file);
       if (!S.compatible(c, this.config)) throw new Error("This backup needs the original compatible demo to restore it");
       if (!this.store) throw new Error("Reconnect your folder or use this browser first");
-      if (!confirm("Restore this backup? Unsaved changes will be lost. Existing saved workspaces are kept.")) return;
+      if (!await this.confirm("Unsaved changes will be lost. Existing saved workspaces are kept.", { title: "Restore this backup?", yes: "Restore" })) return;
       this.progress("Restoring backup…", "Keep this tab open. Existing saved workspaces are kept.");
       const imported = { ...c, id: newID(), name: c.name };
       await this.store.put(imported);
@@ -529,8 +634,8 @@
     }
     async useBrowser() {
       const canKeep = !this.blocked && (this.vm || this.active?.savedAt);
-      if (!confirm(canKeep ? "Save in this browser instead? Your folder saves are kept."
-        : "Start in this browser instead? Changes since the last save will be lost. Your folder saves are kept.")) return;
+      if (!await this.confirm(canKeep ? "Your folder saves are kept." : "Changes since the last save will be lost. Your folder saves are kept.",
+        { title: canKeep ? "Save in this browser instead?" : "Start in this browser instead?", yes: "Use this browser" })) return;
       const settings = { autosave: this.settings.autosave, autosaveInterval: this.settings.autosaveInterval };
       if (canKeep) {
         const current = this.vm ? await this.checkpoint() : await this.store.get(this.active.id);

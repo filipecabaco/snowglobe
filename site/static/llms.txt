@@ -307,6 +307,9 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
   `examples/ollama` runs Ollama itself on it, pulling GGUF models from Hugging Face (`hf.co/OWNER/REPO`).
 - `--gpu-memory MB` / `snowglobe.gpu-memory`: the GPU memory the guest's buffers may take, all its
   connections together (default 2048 in a page, 4096 natively).
+- `--fs-write-limit MB` / `snowglobe.fs-write-limit`: what the guest's writes to its files may keep in
+  the page's memory; past it, they fail with "no space left on device" (default 2048 with
+  `--kernel none`, no limit with a kernel; it doesn't apply natively).
 - `--build-arg NAME=VALUE` (repeatable): a Dockerfile ARG for the image's build.
 - `--tunnel [HOST:]PORT=URL` (repeatable) / `snowglobe.tunnels`: carry other TCP over a WebSocket.
 - `--tunnel-token URL` / `snowglobe.tunnel-token`: a fresh token per tunnel connection, put where the URL says `{token}`.

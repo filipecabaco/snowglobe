@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -324,5 +325,77 @@ func TestHealthChangesInPlaceAndComesFromTheTemplate(t *testing.T) {
 	}
 	if s, _ := c.Service("api"); s.Health != nil || s.InheritedHealth == nil {
 		t.Errorf("removed: own %+v, inherited %+v", s.Health, s.InheritedHealth)
+	}
+}
+
+func TestAnEndedMachineIsStartedAgainOnceItsSupervisorGaveUpAndIsRestarted(t *testing.T) {
+	d := supervised(t)
+	c := d.c
+	for _, n := range []string{"db", "web"} {
+		if _, err := c.Up(Up{Template: "t", Name: n, Labels: map[string]string{"app": n}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.AddLink(Link{From: "web", FromKind: KindMachine, To: "db", ToKind: KindMachine, Port: 5432}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AddSupervisor(Supervisor{Name: "inner", Children: children("machine/db"), MaxRestarts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AddSupervisor(Supervisor{Name: "outer", Children: children("supervisor/inner"), MaxRestarts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	end := func() int {
+		pid := pidOf(t, c, "db")
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		return pid
+	}
+	again := func(was int) {
+		t.Helper()
+		waitFor(t, func() bool { p := pidOf(t, c, "db"); return p != 0 && p != was })
+	}
+	again(end()) // by inner
+	again(end()) // inner fails: by outer, whose one restart that is
+	again(end()) // by inner
+	end()        // inner fails, and outer gives up
+	waitFor(t, func() bool { st, _ := c.Supervisor("outer"); return st.State == SupervisorDegraded })
+	if _, err := c.RestartSupervisor("outer"); err != nil {
+		t.Fatal(err)
+	}
+	again(0)
+	m, err := c.Machine("db")
+	if err != nil || m.Labels["app"] != "db" {
+		t.Errorf("not as it was: %+v %v", m, err)
+	}
+	if ls, err := c.Links(); err != nil || len(ls) != 1 {
+		t.Errorf("links: %+v %v", ls, err)
+	}
+}
+
+func TestLabelsChangeWhileMachinesAreListed(t *testing.T) {
+	d := supervised(t)
+	if _, err := d.c.Up(Up{Template: "t", Name: "a", Labels: map[string]string{"k": "v"}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			if err := d.s.SetHealth(KindMachine, "a", nil, map[string]string{fmt.Sprint("l", i): "x"}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			// As the API answers, once the daemon's lock is let go
+			if _, err := json.Marshal(d.s.Machines(nil)); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

@@ -807,7 +807,7 @@ func TestAServiceOfAnEarlierVersionIsLabelledAnewNotReplaced(t *testing.T) {
 	}
 	// As 0.23 and 0.24 labelled it: a hash with its health check
 	var legacy string
-	objs, _ := f.objects()
+	objs, _ := f.objects(true)
 	for _, o := range objs {
 		if o.Key() == "service/web" {
 			legacy = o.Legacy

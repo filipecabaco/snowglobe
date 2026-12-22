@@ -10,8 +10,11 @@ package native
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,8 +26,8 @@ import (
 	"strings"
 )
 
-// Releases is where snowglobe's releases are published.
-const Releases = "https://github.com/filipecabaco/snowglobe/releases/download"
+// Releases is where snowglobe's releases are published (a variable for the tests).
+var Releases = "https://github.com/filipecabaco/snowglobe/releases/download"
 
 // ErrNone means no snowglobe-vm could be found for this system.
 var ErrNone = errors.New("no snowglobe-vm for this system")
@@ -100,16 +103,66 @@ func Release(version, goos, goarch string) (string, error) {
 	if _, err := os.Stat(dest); err == nil {
 		return dest, nil
 	}
-	url := Releases + "/" + version + "/" + name + ".tar.gz"
-	resp, err := get(url)
+	data, err := Asset(version, name+".tar.gz")
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: %s", url, resp.Status)
+	return dest, Extract(bytes.NewReader(data), name+"/snowglobe-vm", dest)
+}
+
+// ErrChecksum means a release's asset isn't the one its SHA256SUMS lists.
+var ErrChecksum = errors.New("checksum mismatch")
+
+// maxAsset bounds a release's asset, and what is read of its SHA256SUMS with it
+const maxAsset = 1 << 30
+
+// Asset returns a release's asset, checked against the release's SHA256SUMS. One the file doesn't
+// list (an asset attached after it was written) or a release without the file is let through, with
+// a warning.
+func Asset(version, name string) ([]byte, error) {
+	base := Releases + "/" + version + "/"
+	data, status, err := fetch(base + name)
+	if err == nil && status != http.StatusOK {
+		err = fmt.Errorf("%s: %d %s", base+name, status, http.StatusText(status))
 	}
-	return dest, Extract(resp.Body, name+"/snowglobe-vm", dest)
+	if err != nil {
+		return nil, err
+	}
+	sums, status, err := fetch(base + "SHA256SUMS")
+	if err == nil && status != http.StatusOK && status != http.StatusNotFound {
+		err = fmt.Errorf("%sSHA256SUMS: %d %s", base, status, http.StatusText(status))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusOK {
+		for line := range strings.SplitSeq(string(sums), "\n") {
+			f := strings.Fields(line)
+			if len(f) != 2 || strings.TrimPrefix(f[1], "*") != name {
+				continue
+			}
+			if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != f[0] {
+				return nil, fmt.Errorf("%s: %w with the release's SHA256SUMS", base+name, ErrChecksum)
+			}
+			return data, nil
+		}
+	}
+	fmt.Fprintf(os.Stderr, "warning: %s is not listed in its release's SHA256SUMS: it was not checked\n", name)
+	return data, nil
+}
+
+// fetch is a GET's body (at most maxAsset) and status.
+func fetch(url string) ([]byte, int, error) {
+	resp, err := get(url)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAsset+1))
+	if err == nil && len(data) > maxAsset {
+		err = fmt.Errorf("%s: more than %d MiB", url, maxAsset>>20)
+	}
+	return data, resp.StatusCode, err
 }
 
 // Download fetches url to dest (atomically).
@@ -135,6 +188,14 @@ func get(url string) (*http.Response, error) {
 		return nil, err
 	}
 	return http.DefaultClient.Do(req)
+}
+
+// Write writes data to dest (atomically), making its directory.
+func Write(dest string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	return writeAtomically(dest, 0o644, bytes.NewReader(data))
 }
 
 // writeAtomically writes r to dest through a temporary file of its own, so another process

@@ -53,7 +53,9 @@
   const KW = { js: words(JS_KEYWORDS), sql: words(SQL_KEYWORDS) };
 
   // Each language: one sticky alternation; the group that matched is the token's class
-  // (c comment, s string, n number, k keyword, t tag or type, a attribute or property, p punctuation)
+  // (c comment, s string, n number, k keyword, t tag or type, a attribute or property, p punctuation).
+  // A name is tried from its start only, and what must follow it looked for only so far: a long line
+  // (a minified file, a data: URL) takes time by its length, not its square
   const GRAMMARS = {
     js: [
       ["c", /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y],
@@ -67,14 +69,14 @@
       ["c", /\/\*[\s\S]*?(?:\*\/|$)/y],
       ["s", /"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?/y],
       ["k", /@[\w-]+/y],
-      ["a", /[\w-]+(?=\s*:(?!:)[^{};]*[;}\n])/y],
+      ["a", /(?<![\w-])[\w-]+(?=\s*:(?!:)[^{};]{0,2000}[;}\n])/y],
       ["n", /#[\da-f]{3,8}\b|-?\d*\.?\d+(?:%|[a-z]+)?/iy],
       ["p", /[{}()[\];,:>+~*=]+/y],
     ],
     html: [
       ["c", /<!--[\s\S]*?(?:-->|$)/y],
       ["t", /<\/?[A-Za-z][\w:-]*|\/?>/y],
-      ["a", /[\w:-]+(?==)/y],
+      ["a", /(?<![\w:-])[\w:-]+(?==)/y],
       ["s", /"[^"\n]*"?|'[^'\n]*'?/y],
     ],
     json: [

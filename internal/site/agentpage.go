@@ -2,7 +2,9 @@ package site
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,6 +125,9 @@ type Runtime struct {
 	JIT      bool   `json:"jit"` // false: the machine keeps the interpreter
 	// The snapshot was saved with free page reporting: the machine needs the same device
 	FreePageReporting bool `json:"free_page_reporting,omitempty"`
+	// What the guest's writes may keep in the page, as run.json says; 0: machine-core.js's default
+	// with no kernel, none with one
+	FSWriteLimitMB int `json:"fs_write_limit_mb,omitempty"`
 	// A site with no kernel (armless's user mode): its program's process, saved with the state
 	// (relative to Base), and when the build saved it (ms since the epoch), for its clocks
 	UserState     string `json:"user_state,omitempty"`
@@ -218,6 +223,7 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 			FreePages bool   `json:"free_page_reporting"` // missing: built before it, without the device
 			Kernel    string `json:"kernel"`              // "none": no kernel, its program is a process
 			SavedAtMs int64  `json:"saved_at_ms"`
+			FSLimit   int    `json:"fs_write_limit_mb"`
 			Agent     *struct {
 				Name      string   `json:"name"`
 				Purpose   string   `json:"purpose"`
@@ -289,7 +295,7 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 			UserState: userState, UserSavedAtMs: run.SavedAtMs,
 			Name: name, Title: run.Title, Purpose: run.Agent.Purpose, Sample: run.Agent.Sample, Watch: run.Agent.Watch,
 			Base: "../" + e.Name() + "/", BaseURL: string(m[1]), BuildID: buildID, MemoryMB: run.MemoryMB, CPUs: run.CPUs, Network: run.Network, JIT: run.JIT == nil || *run.JIT,
-			FreePageReporting: run.FreePages, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
+			FreePageReporting: run.FreePages, FSWriteLimitMB: run.FSLimit, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
 		})
 	}
 	if len(all) == 0 {
@@ -339,14 +345,14 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 	for i := range sites {
 		s := &sites[i]
 		if man.Armless.JS == "" {
-			man.Armless.JS = s.Base + "armless/armless.js"
+			man.Armless.JS = versionedArmless(s.Base, "armless/armless.js", armless)
 			man.Xterm = s.Base + "xterm/"
 		}
 		if s.CPUs > 1 && man.Armless.WasmSMP == "" {
-			man.Armless.WasmSMP = s.Base + armlessWasm(s.CPUs)
+			man.Armless.WasmSMP = versionedArmless(s.Base, armlessWasm(s.CPUs), armless)
 		}
 		if s.CPUs == 1 && man.Armless.Wasm == "" {
-			man.Armless.Wasm = s.Base + armlessWasm(s.CPUs)
+			man.Armless.Wasm = versionedArmless(s.Base, armlessWasm(s.CPUs), armless)
 		}
 	}
 	man.ExposedTo = []string{}
@@ -439,6 +445,14 @@ func linkTo(dir, machine string) error {
 		return os.WriteFile(index, linked, 0o644) //nolint:gosec // index is a built site's own page, under the root it was given.
 	}
 	return nil
+}
+
+// versionedArmless is the URL of an armless file under base, with its content's version (?v=, 16
+// hex digits, as the PWA's worker takes them): armless.js and its wasm only work together, so a
+// cache must never pair one build's script with another's machine. files: the contents, by name
+func versionedArmless(base, name string, files map[string][]byte) string {
+	sum := sha256.Sum256(files[name])
+	return base + name + "?v=" + hex.EncodeToString(sum[:])[:16]
 }
 
 // armlessWasm is the armless build a site on cpus CPUs runs

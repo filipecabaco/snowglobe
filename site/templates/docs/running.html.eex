@@ -44,7 +44,8 @@ snowglobe stop pg</pre>
             <li>a tarball made with <code>snowglobe pack</code>, local or by URL.</li>
           </ul>
           <p>Downloads happen on the host and are revalidated. The second run starts from the cache, and the sandbox
-            stays offline.</p>
+            stays offline. A tarball that unpacks past 64 GiB (<code>SNOWGLOBE_MAX_SITE_GB</code>), or to many times
+            its own size, is refused.</p>
           <pre>snowglobe run <%= @site %>/python/
 snowglobe pack dist/elixir -o elixir.tar.gz
 snowglobe run https://cdn.example.com/elixir.tar.gz</pre>

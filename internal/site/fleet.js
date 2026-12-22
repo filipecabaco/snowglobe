@@ -940,11 +940,11 @@
      *  past its own limit, or whose machine doesn't answer, is given up as timed out, so a ready
      *  check goes on to its next try and a step to its own deadline. */
     async function exec(runtime, command, timeoutSeconds) {
-      const began = now();
       // Starting a command wakes its machine first when it is asleep: a cold Supabase on a phone takes
       // longer than callMs to boot, so this call has startMs; the reads after it have callMs
       const { jobId } = await answer(api.runCommand({ runtime, command, timeoutSeconds }, { source: "fleet" }), "the command", startMs);
-      const giveUpAt = began + timeoutSeconds * 1000 + graceMs;
+      // Its time starts now, not before the wake
+      const giveUpAt = now() + timeoutSeconds * 1000 + graceMs;
       let silent = null;
       for (;;) {
         if (stopping) {
@@ -970,7 +970,7 @@
 
     const tail = (s) => String(s).trim().split("\n").slice(-12).join("\n");
 
-    // The machines whose start commands ran in this run: once each, before its first service or machine step
+    // The machines whose start commands ran since they left their image: once each, before its first service or machine step
     const started = new Set();
 
     /** A step's template's start commands, in its machine, each to success in its time (as the daemon's up). */
@@ -1113,6 +1113,9 @@
       return { ok: r.exit === 0, last: r.last ?? `exit ${r.exit}` };
     }
 
+    // Supervised steps that failed to start again, and how many times in a row
+    const startFails = new Map();
+
     const setHealth = (key, patch) => { Object.assign(healths.get(key), patch); changed(); };
 
     /** Whether a machine stopped by itself (its state failed): a supervised child's process ended. */
@@ -1130,6 +1133,7 @@
       return enqueue(async () => {
         for (const step of thePlan.steps) {
           if (stopping) return;
+          if (healths.get(step.key)?.retry && !(await retried(step))) continue;
           if (states.get(step.key).status !== "done") continue;
           if (step.supervisor && await machineFailed(step.runtime)) {
             const h = healths.get(step.key);
@@ -1161,6 +1165,36 @@
           else await heal(step);
         }
       });
+    }
+
+    /** The error of a step in `runtime` that failed, or null: what a restart didn't bring back. */
+    const broken = (runtime) => thePlan.steps.filter((s) => s.runtime === runtime && s.kind !== "link").map((s) => states.get(s.key)).find((s) => s.status === "failed")?.error ?? null;
+
+    /** A restart that left `step`'s machine with a failed step: unhealthy, to be restarted again. */
+    function notBack(step, patch) {
+      healths.set(step.key, { state: "unhealthy", failures: 0, checked: null, since: now(), doneAt: now(), nextAt: now(), heals: 0, healAt: 0, hooked: false,
+        retry: true, last: `it didn't start again: ${broken(step.runtime)}`, ...patch });
+    }
+
+    /** A step whose restart failed, restarted again when it is time: its heal's turn, or its
+     *  supervisor's rules. True if it is back (its steps were run by hand), to be checked as before. */
+    async function retried(step) {
+      const h = healths.get(step.key);
+      if (!broken(step.runtime)) {
+        startFails.delete(step.key);
+        if (!step.health) healths.delete(step.key);
+        else setHealth(step.key, { retry: false, state: "starting", why: null, healAt: 0, doneAt: now(), nextAt: now() });
+        return true;
+      }
+      if (h.state === "degraded") return false;
+      if (!step.supervisor) {
+        if (now() >= h.healAt) await heal(step);
+        return false;
+      }
+      await childFailed(step.supervisor, step.key, "failed to start", h.last);
+      // Not restarted (its supervisor is degraded): not asked again
+      if (healths.get(step.key) === h) setHealth(step.key, { state: "degraded", why: "it didn't start again, and its supervisor gave up" });
+      return false;
     }
 
     /**
@@ -1197,6 +1231,11 @@
       // A restart that didn't bring it back is still counted, and still waits its backoff
       const after = healths.get(step.key);
       if (after) Object.assign(after, keep);
+      // Its steps failed: healed again after the backoff, from now, until MAX_HEALS
+      if (!stopping && broken(step.runtime)) {
+        notBack(step, { heals: attempt, hooked: true, healAt: now() + Math.min(hc.intervalMs * 2 ** (attempt - 1), MAX_HEAL_BACKOFF_MS) });
+        changed();
+      }
     }
 
     /** The machines `runtimes` started from their image (in reverse order) and their steps run again
@@ -1205,7 +1244,8 @@
       const set1 = new Set(runtimes);
       for (const rt of [...set1].reverse()) {
         for (let tries = 0; ; tries++) {
-          try { await fresh(rt); break; } catch (e) {
+          // Back at its image, what its start commands started is gone: they run again
+          try { if (await fresh(rt) !== false) started.delete(rt); break; } catch (e) {
             if (tries >= 10 || !/busy/.test(String(e?.message))) break;
             await sleep(300);
           }
@@ -1218,6 +1258,18 @@
         set(step.key, { status: "pending", detail: null, error: null, output: "" });
         await doStep(step);
       }
+      if (stopping) return;
+      // A supervisor's child that didn't start has failed again: restarted by the same rules at the
+      // next tick, at most MAX_HEALS times in a row
+      for (const step of thePlan.steps) {
+        if (!step.supervisor || !set1.has(step.runtime)) continue;
+        if (!broken(step.runtime)) { startFails.delete(step.key); continue; }
+        if (supBy.get(step.supervisor).children.find((c) => c.key === step.key)?.restart === "temporary") continue;
+        const n = (startFails.get(step.key) ?? 0) + 1;
+        startFails.set(step.key, n);
+        notBack(step, n > MAX_HEALS ? { state: "degraded", why: `it didn't start again ${n} times in a row: not restarted until its supervisor is` } : {});
+      }
+      changed();
     }
 
     /** The steps under a supervisor's child (itself, or a supervisor's children, all the way down). */
@@ -1275,6 +1327,7 @@
       if (!sup) throw new Error(`no supervisor ${name}`);
       return enqueue(async () => {
         resetSup(name);
+        for (const s of sup.children.flatMap(leaves)) startFails.delete(s.key);
         sups.get(name).last = "restarted by hand";
         changed();
         await restart([...new Set(sup.children.filter((c) => c.restart !== "temporary").flatMap(leaves).map((s) => s.runtime))]);
@@ -1329,6 +1382,7 @@
             for (let tries = 0; ; tries++) {
               try {
                 if (await api.startFresh(runtime) === false) problems.push(`${runtime}: not reset (it was not confirmed)`);
+                else started.delete(runtime);
                 break;
               } catch (e) {
                 if (tries >= 10 || !/busy/.test(String(e?.message))) throw e;
@@ -1339,6 +1393,7 @@
         }
         for (const st of states.values()) Object.assign(st, { status: "pending", detail: null, output: "", error: null, url: undefined });
         healths.clear();
+        startFails.clear();
         for (const name of sups.keys()) { resetSup(name); sups.get(name).last = null; }
       } finally {
         stopping = false;
@@ -1354,7 +1409,27 @@
     };
   }
 
-  const SnowglobeFleet = { parse, plan, createRun, highlight, graph, duration, siteOf, guestPort, describeHealth, TomlError, KEYS, TOP, HEALTH_KEYS, HTTP_KEYS };
+  /**
+   * The machines that may be started from their image now, by who asked: allow(names) until the
+   * function it returns is called. A heal ending leaves a Stop under way its own.
+   */
+  function allowance() {
+    const grants = new Set();
+    return {
+      allow(names) {
+        const grant = new Set(names);
+        grants.add(grant);
+        return () => { grants.delete(grant); };
+      },
+      has: (name) => [...grants].some((g) => g.has(name)),
+    };
+  }
+
+  /** Whether a link is in use, by its machines as the orchestrator describes them: the one it
+   *  reaches serves, and the one that reaches it is up. */
+  const linkLive = (from, to) => !!to?.doing?.startsWith("serving") && ["awake", "busy"].includes(from?.state);
+
+  const SnowglobeFleet = { allowance, linkLive, parse, plan, createRun, highlight, graph, duration, siteOf, guestPort, describeHealth, TomlError, KEYS, TOP, HEALTH_KEYS, HTTP_KEYS };
   if (typeof module === "object" && module.exports) module.exports = SnowglobeFleet;
   else root.SnowglobeFleet = SnowglobeFleet;
 })(typeof window !== "undefined" ? window : globalThis);

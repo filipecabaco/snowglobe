@@ -16,9 +16,10 @@
 // copies a file from one machine to another; set_awake_limit says how many
 // machines may be awake at once; open_preview shows a machine's web server in the page's preview
 // panel, and close_preview closes it; preview_snapshot reads the page in the preview (its outline,
-// text and what it logged) and preview_interact clicks and types in it (inspect.js). The first
-// run, copy or preview asks the person at the page, once for the page load (and
-// window.snowglobeAgent asks the same question, whoever calls it).
+// text and what it logged) and preview_interact clicks and types in it (inspect.js). Every run,
+// copy and preview goes through the page's `ask`: the agent page's allows them without a question
+// (consent() below, which asks once per page load, is for a page that gives none). What a preview
+// shows runs as a page of this site.
 (function (root) {
   "use strict";
 

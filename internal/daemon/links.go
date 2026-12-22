@@ -278,35 +278,27 @@ func (s *Server) listenLink(l *Link, m *Machine) (*linkSock, error) {
 	}
 	_ = os.Chmod(path, 0o600)
 	name := l.Name
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				s.mu.Lock()
-				cur, ok := s.st.Links[name]
-				var link Link
-				if ok {
-					link = *cur
-				}
-				s.mu.Unlock()
-				if !ok {
-					_ = c.Close()
-					return
-				}
-				to, done, err := s.target(&link)
-				if err != nil {
-					s.note("link.error", "link "+name, "%v", err)
-					_ = c.Close()
-					return
-				}
-				defer done()
-				splice(c, to.Socket, link.Port)
-			}()
+	go accept(ln, func(c net.Conn) {
+		s.mu.Lock()
+		cur, ok := s.st.Links[name]
+		var link Link
+		if ok {
+			link = *cur
 		}
-	}()
+		s.mu.Unlock()
+		if !ok {
+			_ = c.Close()
+			return
+		}
+		to, done, err := s.target(&link)
+		if err != nil {
+			s.note("link.error", "link "+name, "%v", err)
+			_ = c.Close()
+			return
+		}
+		defer done()
+		splice(c, to.Socket, link.Port)
+	})
 	return &linkSock{path: path, ln: ln}, nil
 }
 
@@ -316,6 +308,7 @@ func (s *Server) relinkMachines(which func(*Machine) bool) {
 	type push struct {
 		name, sock string
 		links      []control.Link
+		gen        uint64
 	}
 	var todo []push
 	s.mu.Lock()
@@ -356,7 +349,9 @@ func (s *Server) relinkMachines(which func(*Machine) bool) {
 		})
 		// A machine taking no link isn't told it has none, unless it had some
 		if len(links) > 0 || s.linked[m.Name] {
-			todo = append(todo, push{m.Name, m.Socket, links})
+			s.linkSeq++
+			s.linkGen[m.Name] = s.linkSeq
+			todo = append(todo, push{m.Name, m.Socket, links, s.linkSeq})
 			s.linked[m.Name] = len(links) > 0
 		}
 	}
@@ -369,6 +364,13 @@ func (s *Server) relinkMachines(which func(*Machine) bool) {
 		}
 		if err := control.SetLinks(p.sock, p.links); err != nil {
 			s.note("link.error", "machine "+p.name, "its links: %v", err)
+		}
+		// Given newer ones meanwhile, by another change at once: these may have come after them
+		s.mu.Lock()
+		gen, there := s.linkGen[p.name]
+		s.mu.Unlock()
+		if there && gen != p.gen {
+			s.relinkMachines(func(m *Machine) bool { return m.Name == p.name })
 		}
 	}
 }
@@ -383,6 +385,7 @@ func (s *Server) unlinkMachine(name string) {
 	}
 	delete(s.linkSocks, name)
 	delete(s.linked, name)
+	delete(s.linkGen, name)
 	if c := s.linkers[name]; c != nil {
 		_ = c.Close()
 		delete(s.linkers, name)

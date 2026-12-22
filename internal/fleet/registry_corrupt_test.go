@@ -23,7 +23,7 @@ func TestAFleetsFileThatDoesntParseIsNeverSavedOver(t *testing.T) {
 	if err := reg.Forget("web"); err == nil {
 		t.Error("a fleet was forgotten from a fleets.json that doesn't parse")
 	}
-	if _, err := reg.Fleets(newFake()); err == nil {
+	if _, err := reg.Fleets(newFake(), anyBuild); err == nil {
 		t.Error("the fleets of a fleets.json that doesn't parse were listed")
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "fleets.json")); !bytes.Equal(got, broken) {
@@ -32,7 +32,7 @@ func TestAFleetsFileThatDoesntParseIsNeverSavedOver(t *testing.T) {
 
 	// No fleets.json yet is no fleets, as before
 	fresh := NewRegistry(t.TempDir())
-	if fs, err := fresh.Fleets(newFake()); err != nil || len(fs) != 0 {
+	if fs, err := fresh.Fleets(newFake(), anyBuild); err != nil || len(fs) != 0 {
 		t.Errorf("a new registry: %v, %v", fs, err)
 	}
 }

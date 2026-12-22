@@ -27,7 +27,9 @@ snowglobe cp box:/root/project/out ./out</pre>
               directory of the command's own.</li>
             <li>Out of time (300 s, or <code>--timeout S</code>), the command and everything it started are killed
               (exit 124).</li>
-            <li>What the guest sends back through <code>cp</code> can't write outside the destination.</li>
+            <li>What the guest sends back through <code>cp</code> can't write outside the destination. A directory copied
+              into one that exists goes inside it under its own name, as <code>cp -r</code> does, unless the two share a
+              name or the guest path ends in <code>/.</code> (its contents).</li>
           </ul>
 
           <h2 class="h3" id="fork">A fresh machine per command: --fork</h2>

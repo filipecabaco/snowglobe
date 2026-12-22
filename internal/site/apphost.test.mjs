@@ -140,6 +140,21 @@ test('job timeouts identify the failed phase and keep a bounded cold-install all
   }
 });
 
+test('a VM that crashes or powers off fails the build under way, ends its worker and is shown',async()=>{
+  for(const [stop,message] of [[{reason:'fault',message:'CPU 0 crashed'},/crashed: CPU 0 crashed/],[{reason:'poweroff'},/stopped \(poweroff\)/]]) {
+    const listeners={},shown=[];let destroyed=0;
+    const host={on:(event,fn)=>{listeners[event]=fn;},boot:async()=>{},run:async()=>{},destroy:async()=>{destroyed++;},
+      writeFile:async()=>{listeners.stop(stop);throw Error('the machine was put away');}};
+    globalThis.location={href:'https://x.example/apphost/'};globalThis.SnowglobeHost={createMachine:()=>host};
+    try {
+      const vm=new AppHostVm({armless:{js:'armless.js'},runtimes:[{name:'web',network:'fetch',base:'../web/',cpus:1}]},{onError:error=>shown.push(error.message)});
+      await assert.rejects(vm.build({files:[]},{id:'static'},new AbortController().signal),message);
+      assert.equal(shown.length,1);assert.match(shown[0],message);
+      assert.equal(vm.host,null);assert.equal(destroyed,1);
+    } finally {delete globalThis.location;delete globalThis.SnowglobeHost;}
+  }
+});
+
 test('the app server serves real assets, routes, HEAD, and private-path boundaries',async t=>{
   const base=await temporary(t),root=path.join(base,'site'),prefix='/apphost/preview/web/4180';
   await fs.mkdir(path.join(root,'nested'),{recursive:true});
@@ -165,6 +180,8 @@ test('the app server serves real assets, routes, HEAD, and private-path boundari
   assert.equal((await fetch(url+'/client/route')).status,200);
   assert.equal((await fetch(url+'/missing.js')).status,404);
   assert.equal((await fetch(url+'/nested',{redirect:'manual'})).headers.get('location'),'/nested/');
+  await fs.mkdir(path.join(root,'日本'));
+  assert.equal((await fetch(url+'/日本',{redirect:'manual'})).headers.get('location'),'/%E6%97%A5%E6%9C%AC/');
   for(const name of ['.env','package.json','node_modules/foo']) assert.equal((await fetch(url+'/'+name)).status,404);
   assert.equal((await fetch(url+'/escape')).status,403);
   assert.equal((await fetch(url+'/%E0%A4%A')).status,400);

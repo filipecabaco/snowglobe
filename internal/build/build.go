@@ -57,6 +57,10 @@ type Options struct {
 	// together). 0: the label snowglobe.gpu-memory, else armless's default (4 GiB natively, 2 GiB
 	// in the page). A model's weights live there: a large one needs more
 	GPUMemory int
+	// FSWriteLimit is what the guest's writes to its files may keep in the page's memory, in MB
+	// (past it they fail with ENOSPC). 0: the label snowglobe.fs-write-limit, else the page's
+	// default (internal/site)
+	FSWriteLimit int
 	// Tunnels are guest TCP destinations carried over WebSockets, "[HOST:]PORT=URL"
 	Tunnels []string
 	// TunnelToken answers a GET with an access token for tunnel URLs with {token} in them
@@ -132,6 +136,8 @@ type Settings struct {
 	CPUs        int
 	BuildCPUs   int
 	Console     boot.Console
+	// FSWriteLimit is in MB; 0: the page's default
+	FSWriteLimit int
 	// Agent and AgentExposedTo: as in Options
 	Agent          bool
 	AgentExposedTo []string
@@ -429,7 +435,7 @@ func packsBoot(o Options, s *Settings) bool {
 // Page is the page a build with these settings renders.
 func Page(s *Settings, version string) site.Page {
 	return site.Page{
-		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, CPUs: s.CPUs, JIT: s.JIT, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
+		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit, CPUs: s.CPUs, JIT: s.JIT, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
 		Tunnels: s.Tunnels, TunnelToken: s.TunnelToken, ConsoleCols: tools.ConsoleCols, ConsoleRows: tools.ConsoleRows,
 		Agent: s.Agent, AgentExposedTo: s.AgentExposedTo, Version: version,
 	}
@@ -463,6 +469,8 @@ type RunInfo struct {
 	Files         int             `json:"files"`
 	BlobBytes     int64           `json:"blob_bytes"`
 	BuiltAt       time.Time       `json:"built_at"`
+	// FSWriteLimitMB is what the guest's writes to its files may keep in the page (0: its default)
+	FSWriteLimitMB int `json:"fs_write_limit_mb,omitempty"`
 	// SavedAtMs is when the snapshot was saved, in ms since the epoch: a site with no kernel's
 	// program is restored with its clocks gone on by the time since (0: not recorded)
 	SavedAtMs     int64  `json:"saved_at_ms,omitempty"`
@@ -497,7 +505,7 @@ func writeRunInfo(out string, o Options, s *Settings, fs *rootfs.Result, packFil
 
 	info := RunInfo{
 		Title: s.Title, Source: first(o.SourceName, o.Source), Command: s.Command, Ready: s.Ready, Exercise: s.Exercise,
-		MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory,
+		MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit,
 		JIT:    s.JIT,
 		Kernel: map[bool]string{true: "none"}[s.Kernel == "none"],
 		// The snapshot was saved with the device (tools.SnapshotArgs): every restore needs it too
@@ -661,6 +669,17 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 	}
 	if s.GPUMemory < 0 || (s.GPUMemory > 0 && !s.GPU) {
 		return nil, fmt.Errorf("gpu-memory %d: a number of MB, for a site with the GPU (--gpu on)", s.GPUMemory)
+	}
+	s.FSWriteLimit = o.FSWriteLimit
+	if s.FSWriteLimit == 0 && label("fs-write-limit") != "" {
+		n, err := strconv.Atoi(label("fs-write-limit"))
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("label %sfs-write-limit: %q is not a number of MB", labelPrefix, label("fs-write-limit"))
+		}
+		s.FSWriteLimit = n
+	}
+	if s.FSWriteLimit < 0 {
+		return nil, fmt.Errorf("fs-write-limit %d: a number of MB", s.FSWriteLimit)
 	}
 
 	// Raw TCP the browser can't make, carried over WebSockets: only with a network

@@ -267,6 +267,74 @@ func TestAJobKeepsTheFirstOfItsOutput(t *testing.T) {
 	}
 }
 
+// A machine's answer to anything but a job is small: one that never ends its line isn't held
+func TestAnAnswerIsReadUpToItsLimit(t *testing.T) {
+	sent := make(chan int64, 1)
+	sock := listen(t, func(_ map[string]any, c net.Conn, _ *bufio.Reader) {
+		go func() {
+			n, _ := io.CopyN(c, zeros{}, 64<<20)
+			sent <- n
+			_ = c.Close()
+		}()
+	})
+	if _, err := Save(sock, "/x"); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Errorf("an endless answer: %v", err)
+	}
+	if n := <-sent; n > 8<<20 {
+		t.Errorf("%d bytes of it read", n)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(b []byte) (int, error) {
+	for i := range b {
+		b[i] = '0'
+	}
+	return len(b), nil
+}
+
+// A job behind others says so, and has its own time from when it starts
+func TestAJobWaitingItsTurnIsNotOutOfTime(t *testing.T) {
+	old := jobSlack
+	jobSlack = 300 * time.Millisecond
+	t.Cleanup(func() { jobSlack = old })
+	asked := make(chan map[string]any, 3)
+	reply := func(after ...string) string {
+		return listen(t, func(req map[string]any, c net.Conn, _ *bufio.Reader) {
+			asked <- req
+			go func() {
+				for _, l := range after {
+					time.Sleep(200 * time.Millisecond)
+					if _, err := io.WriteString(c, l); err != nil {
+						break
+					}
+				}
+				time.Sleep(time.Second)
+				_ = c.Close()
+			}()
+		})
+	}
+	req := JobRequest{Cmd: "x", Timeout: 0.05}
+	// 400 ms in all, more than 350, but each part of it is less
+	res, err := Job(reply("{\"started\":true}\n", `{"status":3,"output":""}`+"\n"), "m", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status == nil || *res.Status != 3 {
+		t.Errorf("result: %+v", res)
+	}
+	if got := <-asked; got["announce"] != true {
+		t.Errorf("request: %v", got)
+	}
+	if _, err := Job(reply(), "m", req); err == nil || !strings.Contains(err.Error(), "still waiting its turn") {
+		t.Errorf("never started: %v", err)
+	}
+	if _, err := Job(reply("{\"started\":true}\n"), "m", req); err == nil || strings.Contains(err.Error(), "turn") || !strings.Contains(err.Error(), "no answer") {
+		t.Errorf("started, never answered: %v", err)
+	}
+}
+
 // A job given up on (its caller gone) stops waiting
 func TestAJobIsGivenUpWithItsContext(t *testing.T) {
 	sock := listen(t, func(req map[string]any, c net.Conn, r *bufio.Reader) {

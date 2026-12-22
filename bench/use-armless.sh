@@ -28,8 +28,8 @@ tools, sha = sys.argv[1], sys.argv[2]
 
 cargo = f"{tools}/runtime/Cargo.toml"
 text = open(cargo).read()
-# armless and armless-user (user mode) are pinned together
-text, n = re.subn(r'(armless(?:-user)? = \{ git = "https://github.com/filipecabaco/armless", )(?:tag|rev|branch) = "[^"]*"', rf'\1rev = "{sha}"', text)
+# armless, armless-user (user mode) and armless-gpu are pinned together
+text, n = re.subn(r'(armless(?:-user|-gpu)? = \{ git = "https://github.com/filipecabaco/armless", )(?:tag|rev|branch) = "[^"]*"', rf'\1rev = "{sha}"', text)
 if n < 1:
     sys.exit(f"{cargo}: no armless dependency to repin")
 open(cargo, "w").write(text)
@@ -43,7 +43,7 @@ RUN apk add --no-cache git clang lld llvm musl-dev && \\
 RUN git init -q /armless && cd /armless && \\
     git fetch -q --depth 1 https://github.com/filipecabaco/armless {sha} && git checkout -q FETCH_HEAD && \\
     sh build-wasm.sh && SMP=1 sh build-wasm.sh && \\
-    mkdir -p /out/armless-web && cp js/armless.js build/armless.wasm build/armless-smp.wasm LICENSE /out/armless-web/ && \\
+    mkdir -p /out/armless-web && cp js/armless.js js/armless-gpu.js build/armless.wasm build/armless-smp.wasm LICENSE /out/armless-web/ && \\
     tar -C /out -czf /armless-web.tar.gz armless-web
 
 """

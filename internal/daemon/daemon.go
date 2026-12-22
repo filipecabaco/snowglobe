@@ -216,14 +216,19 @@ func emptyState() state {
 	return state{Templates: map[string]*Template{}, Machines: map[string]*Machine{}, Snapshots: map[string]*Snapshot{}, Services: map[string]*Service{}, Links: map[string]*Link{}, Supervisors: map[string]*Supervisor{}}
 }
 
-func loadState(path string) state {
+// loadState is what an earlier daemon kept: nothing before the first, and an error for a file that
+// can't be read or doesn't parse, so that it is never saved over (everything in it would be lost).
+func loadState(path string) (state, error) {
 	st := emptyState()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return st
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
 	}
-	if json.Unmarshal(data, &st) != nil {
-		return emptyState()
+	if err == nil {
+		err = json.Unmarshal(data, &st)
+	}
+	if err != nil {
+		return st, fmt.Errorf("%s: %w (not overwritten: fix it, or move it aside to start with nothing)", path, err)
 	}
 	if st.Templates == nil {
 		st.Templates = map[string]*Template{}
@@ -243,7 +248,7 @@ func loadState(path string) state {
 	if st.Supervisors == nil {
 		st.Supervisors = map[string]*Supervisor{}
 	}
-	return st
+	return st, nil
 }
 
 func saveState(path string, st state) error {
@@ -252,10 +257,27 @@ func saveState(path string, st state) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeSynced(tmp, data); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// writeSynced writes data to path and to the disk before returning: renamed over the file it
+// replaces, a crash leaves one or the other whole.
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // apiError is an error with the HTTP status it answers with.

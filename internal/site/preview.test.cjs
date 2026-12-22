@@ -27,6 +27,10 @@ test('route: preview/<runtime>/<port>/<path>, under the page only', () => {
   assert.throws(() => P.previewUrl(scope, 'web', 4173, 'a'), /starting with \//);
   assert.throws(() => P.previewUrl(scope, 'web', 4173, '//evil.example/'), /path/);
   assert.throws(() => P.checkPort(99999), /port/);
+  assert.equal(P.previewUrl(scope, 'web', 4173, '/a/../b?x=/../#/../y'), scope + 'preview/web/4173/b?x=/../#/../y', '".." inside the preview is fine');
+  for (const path of ['/../', '/../../supabase/54321/', '/a/../../4174/', '/%2e%2e/', '/..\\..\\', '/../../../../python/']) {
+    assert.throws(() => P.previewUrl(scope, 'web', 4173, path), /not above it/, path);
+  }
 });
 
 test('the request: HTTP/1.1, Connection: close, identity encoding, no hop-by-hop headers, no line breaks', () => {
