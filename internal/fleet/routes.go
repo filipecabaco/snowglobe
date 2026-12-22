@@ -81,7 +81,6 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 		}
 		return nil
 	}
-	// The fleet's file, loaded and planned
 	// The builds a request may make: from another host, of a directory under a site root only
 	builder := func(r *http.Request) Builder {
 		if !daemon.IsRemote(r) {
@@ -94,15 +93,45 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 			return build(dir, out, network)
 		}
 	}
+	// Whether r may read, write or apply fleet name's file: one from another host, only a file the
+	// daemon wrote or one under a site root (it is read back, and its paths are this host's)
+	reach := func(r *http.Request, name string) error {
+		if !daemon.IsRemote(r) {
+			return nil
+		}
+		e, ok := reg.entry(name)
+		if !ok || reg.owned(e.File) || policy.Path(e.File, "") == nil {
+			return nil
+		}
+		return fmt.Errorf("fleet %s: its file is this host's, outside the daemon's --site-root directories: a request from another host can't read, change or apply it", name)
+	}
+	// r as the fleet's writer would make it: a file another host wrote is applied as that host's
+	asWriter := func(r *http.Request, name string) *http.Request {
+		if e, ok := reg.entry(name); !ok || !e.Remote || daemon.IsRemote(r) {
+			return r
+		}
+		r = r.Clone(r.Context())
+		r.Header.Set(daemon.OriginHeader, "remote")
+		return r
+	}
+	// What e's file may have built, for r: what the policy lets another host build when either is one's
+	mayBuild := func(r *http.Request, e Entry) func(string) error {
+		if !e.Remote && !daemon.IsRemote(r) {
+			return nil
+		}
+		return func(dir string) error { return policy.Path(dir, "") }
+	}
+	// The fleet's file, loaded and planned
 	planOf := func(r *http.Request, name, inst string) (*File, API, *Plan, error) {
-		path, ok := reg.File(name)
+		e, ok := reg.entry(name)
 		if !ok {
 			return nil, nil, nil, daemon.ErrNotFound("fleet file for " + name + " (add it, or write one)")
 		}
-		f, err := Load(path)
+		f, err := Load(e.File)
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		f.mayBuild = mayBuild(r, e)
 		a, err := api(r)
 		if err != nil {
 			return nil, nil, nil, err
@@ -123,7 +152,13 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 			answer(w, nil, err)
 			return
 		}
-		v, err := reg.Fleets(a)
+		v, err := reg.Fleets(a, func(e Entry) func(string) error { return mayBuild(r, e) })
+		for i := range v {
+			// Listed, without what would tell of the file
+			if reach(r, v[i].Name) != nil {
+				v[i].File, v[i].Error = "", ""
+			}
+		}
 		answer(w, v, err)
 	})
 	mux.HandleFunc("POST /v1/fleets", func(w http.ResponseWriter, r *http.Request) {
@@ -145,18 +180,22 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 				}
 			}
 			e, err := reg.Add(req.File)
+			if err == nil && !daemon.IsRemote(r) {
+				err = reg.adopt(e.Name)
+				e.Remote = false
+			}
 			answer(w, e, err)
 			return
 		}
-		if _, ok := reg.File(req.Name); ok {
-			answer(w, nil, fmt.Errorf("a fleet called %s exists: change its file instead", req.Name))
-			return
-		}
-		e, err := reg.Write(req.Name, req.Text)
+		e, err := reg.write(req.Name, req.Text, daemon.IsRemote(r), true)
 		answer(w, e, err)
 	})
 	mux.HandleFunc("GET /v1/fleets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+		if err := reach(r, name); err != nil {
+			answer(w, nil, err)
+			return
+		}
 		path, ok := reg.File(name)
 		v := FleetView{Name: name, File: path}
 		if !ok {
@@ -188,7 +227,12 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		e, err := reg.Write(r.PathValue("name"), req.Text)
+		name := r.PathValue("name")
+		if err := reach(r, name); err != nil {
+			answer(w, nil, err)
+			return
+		}
+		e, err := reg.write(name, req.Text, daemon.IsRemote(r), false)
 		answer(w, e, err)
 	})
 	mux.HandleFunc("DELETE /v1/fleets/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +240,10 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 		mu.Lock()
 		defer mu.Unlock()
 		res := &ApplyResult{Log: []string{}}
+		if err := reach(r, name); err != nil {
+			answer(w, res, err)
+			return
+		}
 		if r.URL.Query().Get("down") != "" {
 			a, err := api(r)
 			if err == nil {
@@ -226,6 +274,11 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 		mu.Lock()
 		defer mu.Unlock()
 		name := r.PathValue("name")
+		if err := reach(r, name); err != nil {
+			answer(w, nil, err)
+			return
+		}
+		r = asWriter(r, name)
 		f, a, p, err := planOf(r, name, req.Instance)
 		if err != nil {
 			answer(w, nil, err)
@@ -259,6 +312,11 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 		mu.Lock()
 		defer mu.Unlock()
 		name := r.PathValue("name")
+		if err := reach(r, name); err != nil {
+			answer(w, nil, err)
+			return
+		}
+		r = asWriter(r, name)
 		a, err := api(r)
 		if err != nil {
 			answer(w, nil, err)
@@ -301,25 +359,35 @@ func Routes(mux daemon.Router, reg *Registry, api func(*http.Request) (API, erro
 	mux.HandleFunc("DELETE /v1/fleets/{name}/instances/{instance}", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		name := r.PathValue("name")
+		if err := reach(r, name); err != nil {
+			answer(w, nil, err)
+			return
+		}
 		a, err := api(r)
 		if err != nil {
 			answer(w, nil, err)
 			return
 		}
 		res := &ApplyResult{Log: []string{}, Instance: r.PathValue("instance")}
-		_, err = DownInstance(a, r.PathValue("name"), r.PathValue("instance"), func(format string, args ...any) { res.Log = append(res.Log, fmt.Sprintf(format, args...)) })
+		_, err = DownInstance(a, name, r.PathValue("instance"), func(format string, args ...any) { res.Log = append(res.Log, fmt.Sprintf(format, args...)) })
 		answer(w, res, err)
 	})
 	mux.HandleFunc("POST /v1/fleets/{name}/down", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		name := r.PathValue("name")
+		if err := reach(r, name); err != nil {
+			answer(w, nil, err)
+			return
+		}
 		a, err := api(r)
 		if err != nil {
 			answer(w, nil, err)
 			return
 		}
 		res := &ApplyResult{Log: []string{}}
-		_, err = Down(a, r.PathValue("name"), func(format string, args ...any) { res.Log = append(res.Log, fmt.Sprintf(format, args...)) })
+		_, err = Down(a, name, func(format string, args ...any) { res.Log = append(res.Log, fmt.Sprintf(format, args...)) })
 		answer(w, res, err)
 	})
 }

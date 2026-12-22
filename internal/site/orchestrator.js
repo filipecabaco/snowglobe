@@ -10,7 +10,8 @@
 //  - runs commands in any machine, and copies files between machines (transfer.js), one operation
 //    at a time in each machine, in the order asked;
 //  - offers all of it as one form for agents that click and type, as window.snowglobeAgent, and as
-//    one set of WebMCP tools; asking the person at the page once, before anything runs;
+//    one set of WebMCP tools. Each goes through the page's `ask` first: the agent page's allows
+//    everything without a question, the fleet page's asks nothing and allows after a click;
 //  - shows a machine's web server in the page (preview.js): an open preview keeps its machine, and
 //    every machine its page reaches through the preview, awake (busy) until it is closed; a
 //    WebSocket its page opens to a machine is spoken here (previewSocket, ws-client.js).
@@ -31,7 +32,8 @@
   const PREVIEW_WAIT_MS = 30000;
   // Raw TCP over links: connections at once over one link (from, to, port), beyond which a new one
   // is refused; bytes on their way in either direction on one connection, beyond which it is
-  // closed (nothing in armless can tell a guest to slow down: see linkOpen); how long the machine
+  // closed (the guest is slowed down by what the page says was taken: this bound is for a worker
+  // that doesn't wait for it, and for a server's side, which can't be slowed); how long the machine
   // linked to gets to accept, once awake
   const MAX_LINK_CONNS = 64;
   const MAX_LINK_QUEUED = 8 << 20;
@@ -51,6 +53,17 @@
       this.error = null;
       this.opened = null;
       this.saved = null; // the save's metadata, if there is one
+      // Where this build's save goes: SAVE_ID, or beside it when an earlier build's is there
+      this.id = SAVE_ID;
+      this.older = false; // another build's save is kept: this one can't open it
+      // The machine started without seeing the storage (another tab held it): a save found there
+      // later is not one it started from, and is not to be overwritten
+      this.blind = false;
+    }
+
+    /** This scope's records that are saves of this machine, of any build. */
+    async records() {
+      return (await this.store.list()).filter((c) => c.id === SAVE_ID || c.id.startsWith(`${SAVE_ID}-`));
     }
 
     /** The store, opened once; one that failed to open (another tab holds its lock, say) is tried
@@ -60,8 +73,12 @@
         try {
           this.release ??= await S().acquireLock(this.scope);
           this.store = await S().BrowserStore.open(this.scope);
-          const list = await this.store.list();
-          this.saved = list.find((c) => c.id === SAVE_ID && S().compatible(c, this.config)) ?? null;
+          const list = await this.records();
+          const own = `${SAVE_ID}-${String(this.config.build).replace(/[^a-zA-Z0-9_-]/g, "-")}`.slice(0, 100);
+          const mine = list.find((c) => (c.id === own || c.id === SAVE_ID) && S().compatible(c, this.config)) ?? null;
+          this.older = list.some((c) => !S().compatible(c, this.config));
+          this.id = mine?.id ?? (list.some((c) => c.id === SAVE_ID) ? own : SAVE_ID);
+          this.saved = mine;
           this.error = null;
         } catch (e) {
           this.store = null;
@@ -74,24 +91,45 @@
 
     async load() {
       await this.open();
+      this.blind = !this.store;
       if (!this.store || !this.saved) return null;
-      const c = await this.store.get(SAVE_ID);
+      const c = await this.store.get(this.id);
       return c && S().compatible(c, this.config) ? c : null;
     }
 
     async save(packed) {
       await this.open();
       if (!this.store) throw new Error(this.error ?? "no storage");
-      const c = { version: 1, id: SAVE_ID, name: this.name, config: this.config, savedAt: Date.now(),
+      if (this.blind && this.saved) {
+        this.error = "a save made before this machine could open the storage is kept, and isn't overwritten (Start fresh deletes it)";
+        throw new Error(this.error);
+      }
+      const c = { version: 1, id: this.id, name: this.name, config: this.config, savedAt: Date.now(),
         encoding: packed.encoding, state: packed.state, console: new Blob([]), ...(packed.process ? { process: packed.process } : {}) };
       await this.store.put(c);
       this.saved = S().metadata(c);
+      this.blind = false;
+      await this.prune();
+    }
+
+    /** Earlier builds' saves, which this one can't open: the latest is kept, the ones before it go,
+     *  or each new build would leave one more. */
+    async prune() {
+      try {
+        const others = (await this.records()).filter((c) => c.id !== this.id && !S().compatible(c, this.config));
+        others.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+        for (const c of others.slice(1)) await this.store.remove(c.id);
+      } catch {} // the save itself is in
     }
 
     async clear() {
       await this.open();
-      if (this.store) await this.store.remove(SAVE_ID);
+      if (this.store) for (const c of await this.records()) await this.store.remove(c.id);
       this.saved = null;
+      this.older = false;
+      this.blind = false;
+      this.error = this.store ? null : this.error;
+      this.id = SAVE_ID;
     }
   }
 
@@ -100,8 +138,9 @@
   /**
    * The page's machines and what can be done with them: the API window.snowglobeAgent is.
    * `manifest` is runtimes.json; `pageUrl` the page's address (URLs in it resolve against it).
-   * `ask(options)` is the page's consent: every run and copy goes through it, whoever asks (it
-   * asks the person once per page load). `confirmFresh(m)` asks before a start fresh.
+   * `ask(options)` is the page's consent: every run and copy goes through it, whoever asks. Whether
+   * it asks the person is the page's choice: the agent page's doesn't, so agents run commands
+   * without asking. `confirmFresh(m)` asks before a start fresh.
    * `onactivity(event)` hears every run and copy, whoever started it: { kind: "run", runtime,
    * command, jobId, source }, { kind: "job", jobId, runtime } (a job ended), { kind: "copy", id,
    * from, to, source, state, result | error }, { kind: "preview", preview | null, source } (the
@@ -184,6 +223,8 @@
         ...(r.user_state ? { user_state: r.user_state, user_saved_at: r.user_saved_at } : {}),
         warm: "system/warm.pack",
         ...(r.network === "fetch" ? { network: { tls: "system/tls.json" } } : {}),
+        // The site's own bound on what its guest writes (else machine-core.js's default, with no kernel)
+        ...(r.fs_write_limit_mb ? { fs_write_limit_mb: r.fs_write_limit_mb } : {}),
       };
       m.lifecycle = new Machine({
         busy: () => m.busy(),
@@ -304,7 +345,12 @@
           const n = bytes.length;
           c.toB += n;
           if (c.toB > MAX_LINK_QUEUED) return c.finish("error", `more than ${MAX_LINK_QUEUED} bytes on their way to ${b.name}`);
-          stream.write(bytes)?.then?.(() => { c.toB -= n; }, () => {});
+          // Once the server has it, the guest is told: its socket's bufferedAmount goes down, and
+          // armless lets the guest send more (backpressure)
+          const taken = () => { c.toB -= n; if (c.state !== "done") host.linkIn(cid, "sent", n).catch(() => {}); };
+          const written = stream.write(bytes);
+          if (written?.then) written.then(taken, () => {});
+          else taken();
         },
         guestEnded() {
           // A half-close: b's server reads its end, and may still answer
@@ -388,10 +434,11 @@
         changed();
         if (j) tell({ kind: "job", jobId, runtime: m.name });
       });
-      host.on("stop", ({ reason }) => {
-        // A capture stops it too; only a machine that stops by itself (powered off) has failed
-        if (m.host !== host || m.lifecycle.state !== "running") return;
-        m.lifecycle.failed(new Error(`the machine stopped (${reason})`));
+      // Only a machine that stops by itself says so (powered off, a CPU crashed: not a capture's
+      // pause), and it is over for good, whatever the page was doing with it
+      host.on("stop", ({ reason, message }) => {
+        if (m.host !== host || m.lifecycle.state === "failed") return;
+        m.lifecycle.failed(new Error(reason === "fault" ? `crashed: ${message || "a fault"}` : `the machine stopped (${reason})`));
       });
       host.on("error", (e) => {
         if (m.host !== host) return;
@@ -455,9 +502,11 @@
       m.host = host;
       try {
         const saved = m.inMemory ?? await m.slot.load();
-        if (saved) await host.boot(saved.state, saved.encoding, saved.process ?? null);
+        if (saved) await host.boot(saved.state, saved.encoding, saved.process ?? null, saved.savedAt ?? null);
         else await host.boot();
         await host.run();
+        // Failed meanwhile (ended() let go of the host): what it was woken from is kept
+        if (m.host !== host) throw m.lifecycle.error ?? new Error("the machine stopped");
         m.inMemory = null;
         m.onWake?.();
         m.wakeMs = now() - began;
@@ -492,7 +541,7 @@
         } catch {
           // No storage (another tab holds it, or none at all): kept in this tab for the wake, and
           // the store is tried again at the next suspend
-          m.inMemory = packed;
+          m.inMemory = { ...packed, savedAt: now() };
         }
       } else {
         m.dirty = false;
@@ -530,6 +579,10 @@
         doing: m.job ? `job ${m.job}` : m.xfers ? "copying a file" : m.previews.size ? `serving the preview (port ${[...m.previews.keys()].join(", ")})`
           : m.linksIn ? `serving ${m.linksIn} link connection${m.linksIn === 1 ? "" : "s"}` : null,
         saved: !!(m.slot.saved || m.inMemory),
+        // Suspended with nowhere to save it: a reload loses it
+        memoryOnly: !!m.inMemory,
+        // An earlier version of the demo's save is kept, which this one can't open
+        olderSave: !!m.slot.older,
         savedAt: m.slot.saved?.savedAt ?? null,
         storage: m.slot.error ? `not saving: ${m.slot.error}` : "this browser (IndexedDB)",
         wakeSeconds: m.wakeMs != null ? Math.round(m.wakeMs / 100) / 10 : null,
@@ -584,8 +637,8 @@
 
     const busyJob = (m) => new Error(`busy: job ${m.job} is running in ${m.name}; one job at a time in each machine (cancel it, or wait)`);
 
-    /** A command started in a machine: { jobId, runtime }. Asks the person first (once per page
-     *  load). Behind a copy in the same machine, it waits for it; beside a job, it is refused.
+    /** A command started in a machine: { jobId, runtime }. Goes through the page's `ask` first.
+     *  Behind a copy in the same machine, it waits for it; beside a job, it is refused.
      *  `source` says who asked, for the page's history: "form", "webmcp", or "script". */
     async function runCommand(input, { source = "script", files, display, wrap = true, silent = false } = {}) {
       if (!input || typeof input !== "object") throw new Error("runCommand: { runtime, command, timeoutSeconds?, requestId? }");
@@ -680,7 +733,7 @@
 
     /**
      * Write a text file in a machine: { runtime, path, content }. A job of its own (so it takes its
-     * turn, and asks the person first, as a run does), the content passed as a file of the job's,
+     * turn, and goes through `ask`, as a run does), the content passed as a file of the job's,
      * never typed into a shell command; the file's directory is made. Resolves once it is written:
      * { jobId, runtime, path, bytes, changes } (changes: in a watched machine, what it changed).
      */
@@ -808,7 +861,7 @@
 
     /**
      * How the last build of a machine's `serve --watch` went: { runtime (web by default), port
-     * (4173) }. Wakes the machine if it must (asking the person first, as a run does) and reads its
+     * (4173) }. Wakes the machine if it must (through `ask`, as a run does) and reads its
      * /__build over the machine's network: { version, state: "building" | "ok" | "error", error, ms,
      * at }, or { state: "none" } when nothing answers there.
      */
@@ -825,7 +878,7 @@
 
     /**
      * Copy a file from one machine to another (transfer.js over each machine's job runner):
-     * { bytes, sha256, readSeconds, writeSeconds }. Asks the person first (once per page load).
+     * { bytes, sha256, readSeconds, writeSeconds }. Goes through the page's `ask` first.
      * `onProgress({ phase, done, total })`; `signal` cancels it. Each half runs in its machine's
      * turn (after what was asked of it before), and the machine is busy (never suspended) meanwhile.
      */
@@ -899,7 +952,8 @@
         reaching: machines.filter((m) => m.previews.size).map((m) => ({ runtime: m.name, ports: [...m.previews.keys()] })) };
     }
 
-    /** No preview: every machine it held let go (their idle clocks start again). */
+    /** No preview: every machine it held let go (their idle clocks start again), but for a link's
+     *  port with requests under way: held until the last of them is over (previewRequest). */
     function closePreview(why = "closed", source = "script") {
       const was = state.preview;
       state.preview = null;
@@ -907,7 +961,10 @@
       for (const s of [...previewSockets]) s.close("the preview closed");
       for (const m of machines) {
         if (!m.previews.size) continue;
-        m.previews.clear();
+        for (const port of [...m.previews.keys()]) {
+          if (m.inflight.get(port) && links.targets.has(`${m.name}:${port}`)) m.previews.set(port, "linking");
+          else m.previews.delete(port);
+        }
         m.lastUsed = now();
         if (m.lifecycle.state === "running") m.lifecycle.touch();
       }
@@ -922,6 +979,7 @@
     async function probe(m, port, path, signal) {
       let head = null;
       let error = null;
+      path = path.replace(/#.*$/s, ""); // the page's own, never sent
       const stop = new AbortController();
       const abort = () => stop.abort();
       if (signal?.aborted) abort();
@@ -955,6 +1013,7 @@
       const m = get(input.runtime);
       const port = Preview.checkPort(input.port);
       const path = Preview.checkPath(input.path);
+      previewUrl(m.name, port, path); // refused before anything opens
       if (!m.network) throw new Error(`${m.name} has no network device, so its servers can't be reached: a preview needs a machine built with the network on`);
       const why = unavailable(m);
       if (why) throw new Error(why);
@@ -1098,7 +1157,8 @@
         const left = (m.inflight.get(port) ?? 1) - 1;
         if (left > 0) m.inflight.set(port, left);
         else m.inflight.delete(port);
-        if (left <= 0 && m.previews.get(port) === "linking") {
+        // With no preview open (a link's request), nothing holds the port once its requests are over
+        if (left <= 0 && (m.previews.get(port) === "linking" || (!state.preview && m.previews.has(port)))) {
           m.previews.delete(port);
           m.lastUsed = now();
           scheduler.notify();
@@ -1140,7 +1200,7 @@
         const left = (m.inflight.get(p) ?? 1) - 1;
         if (left > 0) m.inflight.set(p, left);
         else m.inflight.delete(p);
-        if (left <= 0 && m.previews.get(p) === "linking") m.previews.delete(p);
+        if (left <= 0 && (m.previews.get(p) === "linking" || !state.preview)) m.previews.delete(p);
         m.lastUsed = now();
         if (m.lifecycle.state === "running") m.lifecycle.touch();
         scheduler.notify();
@@ -1333,6 +1393,8 @@
         }
         const key = (l) => JSON.stringify(l ? [Object.entries(l.names).sort(), l.tunnels] : null);
         const stale = machines.filter((m) => m.host && key(links.byMachine.get(m.name)) !== key(byMachine.get(m.name)));
+        // A port held only for requests of a link that goes is let go: they don't hold it up
+        if (!state.preview) for (const m of machines) for (const port of [...m.previews.keys()]) if (!targets.has(`${m.name}:${port}`)) m.previews.delete(port);
         for (const m of stale) if (m.busy()) throw new Error(`${m.name} is busy: wait for it, then set the links again`);
         links.byMachine = byMachine;
         links.targets = targets;
@@ -1341,6 +1403,16 @@
         return stale.map((m) => m.name);
       },
       async wake(runtime) { await awake(get(runtime)); return true; },
+      /** The machine's last save (or the one kept in this tab) as a backup file's Blob, which the
+       *  demo's own terminal page restores. */
+      async exportSave(runtime) {
+        const m = get(runtime);
+        const c = m.inMemory
+          ? { version: 1, id: SAVE_ID, name: m.title, config: m.slot.config, savedAt: Date.now(), console: new Blob([]), ...m.inMemory }
+          : await m.slot.load();
+        if (!c) throw new Error(`${m.name} has no save`);
+        return { blob: await S().encodeBackup(c), filename: `${m.name}.snowglobe` };
+      },
       async retry(runtime) {
         const m = get(runtime);
         m.lifecycle.retry();
@@ -1372,9 +1444,10 @@
         return { awakeLimit: scheduler.budget, awake: scheduler.awake().length, overLimit: scheduler.over };
       },
       async setBudget(n) { return (await api.setAwakeLimit(n)).awakeLimit; },
-      /** The machines whose changes a reload would lose: awake, and run in since their last save. */
+      /** The machines whose changes a reload would lose: run in since their last save, and awake or
+       *  asleep with their state in this tab only. */
       unsaved() {
-        return machines.filter((m) => m.dirty && ["running", "suspending", "waking"].includes(m.lifecycle.state)).map((m) => m.name);
+        return machines.filter((m) => m.dirty && (m.inMemory || ["running", "suspending", "waking"].includes(m.lifecycle.state))).map((m) => m.name);
       },
       // Upload lines typed ahead of their acknowledgement (1 to 4), from each machine's next wake
       async setUploadWindow(n) {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/filipecabaco/snowglobe/internal/lifeline"
+	"github.com/filipecabaco/snowglobe/internal/oci"
 )
 
 // BuildRequest asks the daemon to build a site and make it a template: from a directory on this
@@ -93,6 +94,8 @@ type Build struct {
 	warm       []string
 	warmRuns   int
 	dir        string
+	// Asked from another host, of a daemon that keeps those off private addresses: so is its pull
+	publicOnly bool
 }
 
 // copy is b to hand out: nothing in it changes with b (caller holds builds.mu).
@@ -204,7 +207,7 @@ func (s *Server) StartBuild(req BuildRequest) (*Build, error) { //nolint:gocogni
 	b := &Build{
 		ID: randomName("build"), Name: req.Name, Network: req.Network, Memory: req.Memory, CPUs: req.CPUs, Kernel: req.Kernel,
 		MemoryLimits: req.MemoryLimits, Builder: req.Builder, Status: "queued", Created: time.Now(), noTemplate: req.NoTemplate, pack: req.Artifact,
-		warm: req.Warm, warmRuns: req.WarmRuns,
+		warm: req.Warm, warmRuns: req.WarmRuns, publicOnly: req.remote && !s.o.Remote.Private,
 	}
 	if b.Name == "" {
 		b.Name = b.ID
@@ -387,6 +390,15 @@ func (s *Server) dockerThere() bool {
 	return exec.CommandContext(context.Background(), "docker", "info", "--format", "{{.ServerVersion}}").Run() == nil
 }
 
+// env is what `snowglobe build` runs in.
+func (b *Build) env() []string {
+	env := append(os.Environ(), "NO_COLOR=1", "TERM=dumb")
+	if b.publicOnly {
+		env = append(env, oci.PublicOnlyEnv+"=1")
+	}
+	return env
+}
+
 func (s *Server) runBuild(b *Build) {
 	s.builds.slots <- struct{}{}
 	defer func() { <-s.builds.slots }()
@@ -430,7 +442,7 @@ func (s *Server) runBuild(b *Build) {
 		cmd = exec.CommandContext(context.Background(), s.snowglobe(), args...)
 		cmd.Stdout, cmd.Stderr = log, log
 		// Its log is read as text, by people and agents: no colour codes in it
-		cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb")
+		cmd.Env = b.env()
 		// Its own process group: a cancel, or the daemon stopping, stops what it started too
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		// And it ends with the daemon, however that ends (its snapshot with it, by a lifeline of

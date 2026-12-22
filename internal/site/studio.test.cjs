@@ -57,3 +57,11 @@ test('the prompt names the tab, the tools, and where the app and its schema live
   assert.ok(!/notes/i.test(p));
   assert.match(p, /What to build: $/);
 });
+
+test('tokens: a long unbroken line takes time by its length, not its square', () => {
+  const began = Date.now();
+  for (const [text, lang] of [['a'.repeat(150000), 'css'], ['a:'.repeat(75000), 'css'], ['a'.repeat(150000), 'html']]) {
+    assert.equal(S.tokenize(text, lang)[0].map(([, t]) => t).join(''), text);
+  }
+  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+});

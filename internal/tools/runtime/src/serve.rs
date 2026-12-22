@@ -144,15 +144,13 @@ pub fn main(args: &Args, site: Site, socket: &str) -> Result<u8, String> {
         }
         // The request, read here so that a machine isn't counted as a job (a client gets a moment
         // to send it, not the whole loop)
-        let _ = conn.set_read_timeout(Some(REQUEST_WAIT));
-        let line = match conn.try_clone().map_err(|e| e.to_string()).and_then(|c| read_request(BufReader::new(c))) {
+        let line = match read_request_within(&conn, REQUEST_WAIT) {
             Ok(line) => line,
             Err(e) => {
                 eprintln!("snowglobe: {e}");
                 continue;
             },
         };
-        let _ = conn.set_read_timeout(None);
         // A connection that asks nothing (a check that something listens) gets no fork
         if line.trim().is_empty() {
             continue;
@@ -278,15 +276,13 @@ fn serve_user(
         while let Some((pid, _)) = sys::wait(-1, false) {
             reap(pid, &mut running, &mut machines);
         }
-        let _ = conn.set_read_timeout(Some(REQUEST_WAIT));
-        let line = match conn.try_clone().map_err(|e| e.to_string()).and_then(|c| read_request(BufReader::new(c))) {
+        let line = match read_request_within(&conn, REQUEST_WAIT) {
             Ok(line) => line,
             Err(e) => {
                 eprintln!("snowglobe: {e}");
                 continue;
             },
         };
-        let _ = conn.set_read_timeout(None);
         if line.trim().is_empty() {
             continue;
         }
@@ -778,6 +774,32 @@ fn watch_client(conn: &UnixStream) {
 /// The most a request may be: paths, a command and its variables (an env file for big ones)
 const MAX_REQUEST: u64 = 1 << 20;
 
+/// A connection read until a moment, each read given only what is left of the time: a client that
+/// sends its request a byte at a time holds the accept loop no longer than one that sends nothing.
+struct Until<'a> {
+    conn: &'a UnixStream,
+    at: std::time::Instant,
+}
+
+impl std::io::Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.at.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        // (macOS refuses a socket whose other end is gone, which a read says at once)
+        let _ = self.conn.set_read_timeout(Some(left));
+        std::io::Read::read(&mut &*self.conn, buf)
+    }
+}
+
+/// The request line on `conn`, all of it within `wait`; the connection is left with no timeout.
+fn read_request_within(conn: &UnixStream, wait: std::time::Duration) -> Result<String, String> {
+    let line = read_request(BufReader::new(Until { conn, at: std::time::Instant::now() + wait }));
+    let _ = conn.set_read_timeout(None);
+    line
+}
+
 /// A request's line, read no further than MAX_REQUEST.
 fn read_request(r: impl BufRead) -> Result<String, String> {
     let mut line = String::new();
@@ -912,6 +934,27 @@ pub fn client(args: &Args, socket: &str) -> Result<u8, String> {
 mod tests {
     use super::*;
     use crate::testing::{tmp, write};
+
+    #[test]
+    fn a_request_sent_a_byte_at_a_time_is_given_up_on_in_time() {
+        use std::io::Write;
+        let (server, mut client) = UnixStream::pair().unwrap();
+        let slow = std::thread::spawn(move || {
+            while client.write_all(b"x").is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        let begun = std::time::Instant::now();
+        assert!(read_request_within(&server, std::time::Duration::from_millis(300)).is_err());
+        assert!(begun.elapsed() < std::time::Duration::from_secs(3), "{:?}", begun.elapsed());
+        drop(server);
+        slow.join().unwrap();
+        // One sent whole is read, and the connection left to wait for as long as it takes
+        let (server, mut client) = UnixStream::pair().unwrap();
+        client.write_all(b"{}\n").unwrap();
+        assert_eq!(read_request_within(&server, std::time::Duration::from_secs(5)).unwrap().trim(), "{}");
+        assert_eq!(server.read_timeout().unwrap(), None);
+    }
 
     fn args(v: &[&str]) -> Args {
         let v: Vec<String> = v.iter().map(|s| s.to_string()).collect();

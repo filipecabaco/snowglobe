@@ -64,6 +64,9 @@ type Page struct {
 	// GPUMemoryMB: what the guest's GPU buffers may take in the page; 0: armless-gpu.js's default
 	GPUMemoryMB int
 	CPUs        int // must match the snapshot; more than one needs cross-origin isolation
+	// FSWriteLimitMB: what the guest's writes to its filesystem may keep in the page (armless's
+	// fs_write_limit_mb); 0: machine-core.js's default with no kernel, none with one
+	FSWriteLimitMB int
 	// JIT: the machine compiles hot guest code to WebAssembly (armless's jit); false keeps the
 	// interpreter, slower and smaller
 	JIT bool

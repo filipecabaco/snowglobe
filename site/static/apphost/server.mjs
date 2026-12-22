@@ -30,7 +30,7 @@ export function createAppServer({base='/var/lib/snowglobe-apphost'} = {}) {
       if (pathname.split('/').some(p => p.startsWith('.') || p === 'node_modules') || /\/(?:package(?:-lock)?\.json|npm-shrinkwrap\.json)$/.test(pathname)) {res.writeHead(404).end('Not found'); return;}
       let stat = await fs.stat(target).catch(()=>null);
       if (stat?.isDirectory()) {
-        if (!pathname.endsWith('/')) {res.writeHead(301,{Location:pathname+'/'}).end(); return;}
+        if (!pathname.endsWith('/')) {res.writeHead(301,{Location:pathname.split('/').map(encodeURIComponent).join('/')+'/'}).end(); return;}
         target = path.join(target,'index.html'); stat = await fs.stat(target).catch(()=>null);
       }
       if (!stat && deployment.spa && !path.extname(pathname)) {target = path.join(root,'index.html'); stat = await fs.stat(target);}

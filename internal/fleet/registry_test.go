@@ -49,7 +49,7 @@ func TestTheRegistryKeepsFleetsLikeComposeProjects(t *testing.T) {
 	}
 	// A fleet only labels name shows too
 	api.templates["old"] = daemonTemplate("old", "legacy")
-	fs, err := reg.Fleets(api)
+	fs, err := reg.Fleets(api, anyBuild)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,3 +84,6 @@ func TestTheRegistryKeepsFleetsLikeComposeProjects(t *testing.T) {
 func daemonTemplate(name, fleet string) daemon.Template {
 	return daemon.Template{Name: name, Labels: map[string]string{FleetLabel: fleet}}
 }
+
+// anyBuild is what this host's own fleets may have built
+func anyBuild(Entry) func(string) error { return nil }

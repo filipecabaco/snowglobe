@@ -15,9 +15,9 @@ import (
 	"testing"
 )
 
-// fakeAPI answers every request with its method and path.
+// fakeAPI answers every request with its method and path, and whatever of the session reached it.
 var fakeAPI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	_, _ = io.WriteString(w, r.Method+" "+r.URL.Path)
+	_, _ = io.WriteString(w, r.Method+" "+r.URL.Path+r.URL.RawQuery+r.Header.Get("Authorization"))
 })
 
 func serve(t *testing.T) (*Server, *httptest.Server) {
@@ -39,42 +39,41 @@ func do(t *testing.T, req *http.Request) (int, string, *http.Response) {
 	return resp.StatusCode, string(body), resp
 }
 
-func TestTheLinksTokenBecomesACookieAndEveryRequestNeedsIt(t *testing.T) {
+func TestTheAPINeedsTheTokenAndNoCookieCarriesIt(t *testing.T) {
 	s, ts := serve(t)
-	get := func(path string, cookie string) (int, string, *http.Response) {
-		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, http.NoBody)
+	send := func(method, path, bearer, cookie string) (int, string, *http.Response) {
+		req, _ := http.NewRequest(method, ts.URL+path, http.NoBody)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
 		if cookie != "" {
 			req.Header.Set("Cookie", "snowglobe_ui="+cookie)
 		}
+		req.Header.Set("Origin", ts.URL)
 		return do(t, req)
 	}
-	if code, _, _ := get("/", ""); code != 401 {
-		t.Errorf("no token: %d", code)
-	}
-	if code, _, _ := get("/api/v1/stats", ""); code != 401 {
-		t.Errorf("the API without a token: %d", code)
-	}
-	if code, _, _ := get("/?token=nope", ""); code != 401 {
-		t.Errorf("a wrong token: %d", code)
-	}
-	code, _, resp := get("/?token="+s.Token, "")
-	if code != 303 || resp.Header.Get("Location") != "/" {
-		t.Fatalf("the link: %d %s", code, resp.Header.Get("Location"))
-	}
-	var set *http.Cookie
-	for _, c := range resp.Cookies() {
-		if c.Name == "snowglobe_ui" {
-			set = c
+	for name, c := range map[string][3]string{
+		"no token": {"", ""}, "a wrong token": {"nope", ""}, "a cookie": {"", s.Token},
+	} {
+		if code, _, _ := send("GET", "/api/v1/stats", c[0], c[1]); code != 401 {
+			t.Errorf("%s: %d", name, code)
 		}
 	}
-	if set == nil || set.Value != s.Token || !set.HttpOnly || set.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("the cookie: %+v", set)
-	}
-	if code, body, _ := get("/api/v1/stats", s.Token); code != 200 || body != "GET /v1/stats" {
+	// What the daemon gets is the request without the session
+	if code, body, _ := send("GET", "/api/v1/stats", s.Token, ""); code != 200 || body != "GET /v1/stats" {
 		t.Errorf("the API with it: %d %q", code, body)
 	}
-	if code, body, resp := get("/", s.Token); code != 200 || !strings.Contains(body, "<html") {
+	if code, body, _ := send("GET", "/api/v1/stats?token="+s.Token, "", ""); code != 200 || body != "GET /v1/stats" {
+		t.Errorf("in a GET's query: %d %q", code, body)
+	}
+	if code, _, _ := send("POST", "/api/v1/machines?token="+s.Token, "", ""); code != 401 {
+		t.Errorf("in a POST's query: %d", code)
+	}
+	// The page itself holds nothing of the session, and sets no cookie
+	if code, body, resp := send("GET", "/", "", ""); code != 200 || !strings.Contains(body, "<html") {
 		t.Errorf("the page: %d %.80q", code, body)
+	} else if len(resp.Cookies()) != 0 || strings.Contains(body, s.Token) {
+		t.Errorf("the page gives the session away: %v", resp.Cookies())
 	} else if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "default-src 'self'") {
 		t.Errorf("CSP: %s", csp)
 	}
@@ -84,7 +83,7 @@ func TestOtherHostsAndOriginsAreRefused(t *testing.T) {
 	s, ts := serve(t)
 	req := func(method, path, host, origin string) int {
 		r, _ := http.NewRequest(method, ts.URL+path, strings.NewReader("{}"))
-		r.Header.Set("Cookie", "snowglobe_ui="+s.Token)
+		r.Header.Set("Authorization", "Bearer "+s.Token)
 		if host != "" {
 			r.Host = host
 		}
@@ -112,7 +111,7 @@ func TestOtherHostsAndOriginsAreRefused(t *testing.T) {
 		t.Errorf("a DELETE with no origin: %d", code)
 	}
 	r, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/machines/m/attach", http.NoBody)
-	r.Header.Set("Cookie", "snowglobe_ui="+s.Token)
+	r.Header.Set("Authorization", "Bearer "+s.Token)
 	r.Header.Set("Upgrade", "websocket")
 	r.Header.Set("Origin", "https://evil.example")
 	if code, _, _ := do(t, r); code != 403 {

@@ -139,6 +139,8 @@
           this.saved = await this.hooks.suspend();
         } catch (e) {
           this._suspending = null;
+          // Failed while it was suspending (its CPU crashed, say): it stays failed
+          if (this.state !== "suspending") return false;
           // The machine itself is gone (its worker crashed, or its capture hung and it was ended):
           // failed, not running
           if (e?.fatal) {
@@ -152,8 +154,9 @@
           this._armHidden();
           return false;
         }
-        this.reason = reason;
         this._suspending = null;
+        if (this.state !== "suspending") return false;
+        this.reason = reason;
         this._set("suspended");
         return true;
       })();
@@ -181,6 +184,8 @@
           await this.hooks.wake(this.saved);
         } catch (e) {
           this._waking = null;
+          // Failed while it was waking (its CPU crashed, say): it stays failed, and this says why
+          if (this.state !== "waking") throw this.error ?? e;
           this.wakeFailures++;
           if (this.wakeFailures >= MAX_WAKE_FAILURES) this.failed(e);
           else {
@@ -189,6 +194,8 @@
           }
           throw e;
         }
+        this._waking = null;
+        if (this.state !== "waking") throw this.error ?? new Error(`the machine is ${this.state}`);
         this.wakeMs = this.now() - began;
         this.wakeFailures = 0;
         this.error = null;

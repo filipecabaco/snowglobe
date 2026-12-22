@@ -20,7 +20,6 @@ func fleetFile(fs *flag.FlagSet) *string {
 func runDiff(args []string) error {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	file := fleetFile(fs)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -58,7 +57,6 @@ func printPlan(f *fleet.File, p *fleet.Plan) {
 func runApply(args []string) error {
 	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
 	file := fleetFile(fs)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -86,7 +84,6 @@ func runDown(args []string) error {
 	fs := flag.NewFlagSet("down", flag.ContinueOnError)
 	file := fleetFile(fs)
 	name := fs.String("name", "", "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}

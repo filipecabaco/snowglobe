@@ -1,10 +1,13 @@
 package build
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/filipecabaco/snowglobe/internal/docker"
+	"github.com/filipecabaco/snowglobe/internal/rootfs"
 )
 
 func image(labels map[string]string, cmd ...string) *docker.Image {
@@ -142,6 +145,51 @@ func TestResolveGPUMemory(t *testing.T) {
 	if p := Page(s, "v"); p.GPUMemoryMB != 8192 {
 		t.Errorf("the page's budget: %d", p.GPUMemoryMB)
 	}
+}
+
+func TestResolveFSWriteLimit(t *testing.T) {
+	s, err := Resolve(Options{}, image(nil, "sh"))
+	if err != nil || s.FSWriteLimit != 0 || Page(s, "v").FSWriteLimitMB != 0 {
+		t.Errorf("the page's default unless asked: %+v, %v", s, err)
+	}
+	if info := runInfo(t, s); strings.Contains(info, "fs_write_limit_mb") {
+		t.Errorf("run.json has a limit nobody asked for: %s", info)
+	}
+	labels := map[string]string{"snowglobe.fs-write-limit": "4096"}
+	if s, err = Resolve(Options{}, image(labels, "sh")); err != nil || s.FSWriteLimit != 4096 {
+		t.Errorf("label: %+v, %v", s, err)
+	}
+	if s, err = Resolve(Options{FSWriteLimit: 512}, image(labels, "sh")); err != nil || s.FSWriteLimit != 512 {
+		t.Errorf("the flag overrides the label: %+v, %v", s, err)
+	}
+	if p := Page(s, "v"); p.FSWriteLimitMB != 512 {
+		t.Errorf("the page's limit: %d", p.FSWriteLimitMB)
+	}
+	if info := runInfo(t, s); !strings.Contains(info, `"fs_write_limit_mb": 512`) {
+		t.Errorf("run.json: %s", info)
+	}
+	if _, err := Resolve(Options{FSWriteLimit: -1}, image(nil, "sh")); err == nil {
+		t.Error("a limit below 0")
+	}
+	for _, bad := range []string{"lots", "0", "-5"} {
+		if _, err := Resolve(Options{}, image(map[string]string{"snowglobe.fs-write-limit": bad}, "sh")); err == nil {
+			t.Errorf("label %q: fs-write-limit takes a number of MB", bad)
+		}
+	}
+}
+
+// runInfo is the run.json a build with settings s writes.
+func runInfo(t *testing.T, s *Settings) string {
+	t.Helper()
+	out := t.TempDir()
+	if _, err := writeRunInfo(out, Options{}, s, &rootfs.Result{}, 0, 0, "v"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func TestResolveMemoryIsWhatAnArmlessMachineHas(t *testing.T) {

@@ -17,8 +17,9 @@ label `snowglobe.agent="true"`); without it the page carries none of it.
 - `internal/site/agent-webmcp.js`: `run_command`, `job_status` and `cancel_job`, registered with
   `document.modelContext.registerTool(tool, {signal, exposedTo})` (`navigator.modelContext` as a
   fallback). Nothing is registered without one. `exposedTo` is empty unless the site is built with
-  `--agent-exposed-to`. The first run asks the person at the page: through the client's
-  `requestUserInteraction` when it passes one, else a modal `<dialog>`. Where only the first
+  `--agent-exposed-to`. The module can ask the person before the first run (through the client's
+  `requestUserInteraction` when it passes one, else a modal `<dialog>`), but the agent and fleet
+  pages pass a no-op `ask`: agents run commands without asking. Where only the first
   drafts' `provideContext({tools})` is there (older polyfills), that is used instead. A model
   context added after the page starts (an extension, a polyfill loaded late) is looked for every
   250 ms for 15 s; `capabilities().webmcp` says what happened. A browser that refuses `exposedTo`
@@ -30,7 +31,7 @@ label `snowglobe.agent="true"`); without it the page carries none of it.
   disclosure above the terminal, "Agent commands" (open at once when the address ends `#agent`):
   a "Shell command" box, Run and Cancel, a status line (`role=status`), and a "Result" section
   with the exit status and a "Command output" `<pre>` that ends as `job_status` does. Same job
-  runner, and the same one question per page load: the panel and the tools share it.
+  runner: the panel and the tools share it.
 - On several CPUs, only in a cross-origin isolated page (the agent page and the site's own are,
   through their service workers); elsewhere nothing is registered and `status()` says why.
 
@@ -156,7 +157,7 @@ What an agent needed to change anything in the app, and what does it now:
     pointer and mouse events, then `click()`; a synthetic Enter submits its form with
     `requestSubmit()`, since browsers don't for untrusted events. After each action the page waits
     for a load to finish and the DOM to be quiet for 150 ms (at most 1.5 s).
-  - Both need the preview open and the page's one consent; they run as the page itself in the
+  - Both need the preview open; they run as the page itself in the
     preview, as anything there already does. In the steps, looks in a row are one entry
     ("Looked at the preview (3 times)"); a set of actions is one ("Typed "Buy milk", clicked
     "Add"").

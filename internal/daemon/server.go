@@ -108,10 +108,15 @@ type Server struct {
 	// Each machine's link sockets, by link, and whether it was given links (guarded by mu)
 	linkSocks map[string]map[string]*linkSock
 	linked    map[string]bool
+	// Which set of links each machine was given last, of all there were
+	linkGen map[string]uint64
+	linkSeq uint64
 	// Each machine's link channel, which its links' connections are asked for on (guarded by mu)
 	linkers map[string]*net.UnixConn
 	// Machine names being started: taken until they are up, or not (guarded by mu)
 	starting map[string]bool
+	// Snapshot names being saved: taken until they are kept, or not (guarded by mu)
+	snapshotting map[string]bool
 	// Machines being stopped on purpose: not dead to the reaper (nor to their supervisor)
 	stopping map[string]bool
 	// The process groups of the template servers it started and that still run (each with its
@@ -120,6 +125,8 @@ type Server struct {
 	closing bool
 	// Templates that were running when the last daemon stopped, started again once it serves
 	revive []string
+	// Services whose host ports were busy as this one started, which Serve tries again (relisten)
+	unheld []string
 	// Stops Serve (the API's shutdown), and is closed once everything it started has stopped
 	quit    context.CancelFunc
 	stopped chan struct{}
@@ -157,7 +164,7 @@ func New(o Options) (*Server, error) {
 	s := &Server{
 		o: o, statePath: filepath.Join(o.Dir, "state.json"), forwards: map[string][]net.Listener{}, svc: newServices(), sup: newSupervisors(), reapEvery: reapEvery, scaleEvery: scaleEvery,
 		life: newLifecycle(), memOf: processMemory, ev: newEvents(), meter: newMeter(), metricsEvery: metricsEvery, runs: newRuns(),
-		linkSocks: map[string]map[string]*linkSock{}, linked: map[string]bool{}, linkers: map[string]*net.UnixConn{}, starting: map[string]bool{}, stopping: map[string]bool{}, groups: map[int]bool{}, stopped: make(chan struct{}),
+		linkSocks: map[string]map[string]*linkSock{}, linked: map[string]bool{}, linkGen: map[string]uint64{}, linkers: map[string]*net.UnixConn{}, starting: map[string]bool{}, snapshotting: map[string]bool{}, stopping: map[string]bool{}, groups: map[int]bool{}, stopped: make(chan struct{}),
 	}
 	if o.memOf != nil {
 		s.memOf = o.memOf
@@ -169,7 +176,15 @@ func New(o Options) (*Server, error) {
 	if s.o.Wait <= 0 {
 		s.o.Wait = 30 * time.Second
 	}
-	s.st = loadState(s.statePath)
+	// Before anything it left running is stopped: what the running one runs is not left over
+	if sock := filepath.Join(o.Dir, "daemon.sock"); alreadyServing(sock) {
+		return nil, fmt.Errorf("a daemon is running already on %s", sock)
+	}
+	st, err := loadState(s.statePath)
+	if err != nil {
+		return nil, err
+	}
+	s.st = st
 	for name, m := range s.st.Machines {
 		// Left running by a daemon from before lifelines: stopped
 		if m.Pid > 0 && alive(m.Pid) && control.Alive(m.Socket) {
@@ -217,7 +232,8 @@ func New(o Options) (*Server, error) {
 			continue
 		}
 		if err := s.listenService(svc); err != nil {
-			o.Logf("service %s: %v", name, err)
+			s.note("service.error", "service "+name, "%v: trying again until it is free", err)
+			s.unheld = append(s.unheld, name)
 		}
 	}
 	// Links: what they are from or to must still be there
@@ -321,6 +337,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	go s.reap(ctx)
 	go s.scaler(ctx)
 	go s.sampler(ctx)
+	for _, name := range s.unheld {
+		go s.relisten(ctx, name)
+	}
 	go s.reviveTemplates() //nolint:contextcheck // templates woken again are the daemon's, stopped by stopAll, not by ctx
 	errs := make(chan error, len(servers))
 	for i, srv := range servers {
@@ -1326,6 +1345,7 @@ func firstLine(cmd string) string {
 // RemoveMachine stops a machine and forgets it.
 func (s *Server) RemoveMachine(name string) error {
 	if _, err := s.takeDown(name); err != nil {
+		s.forgetEnded(name)
 		return err
 	}
 	s.note("machine.removed", "machine "+name, "removed")
@@ -1337,6 +1357,13 @@ func (s *Server) RemoveMachine(name string) error {
 // supervisor restarts (as it was) keeps them. It is what the machine was.
 func (s *Server) takeDown(name string) (*Machine, error) {
 	s.mu.Lock()
+	// Being taken down already: once it is, what has the name (nothing, or what was started again
+	// under it) is what this is about
+	for s.stopping[name] {
+		s.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		s.mu.Lock()
+	}
 	m, ok := s.st.Machines[name]
 	ls := s.forwards[name]
 	delete(s.forwards, name)
@@ -1362,6 +1389,7 @@ func (s *Server) takeDown(name string) (*Machine, error) {
 	s.used(m.Template)
 	s.unlinkMachine(name)
 	s.forget(name)
+	s.sup.takeEnded(name)
 	c := *m
 	return &c, nil
 }
@@ -1432,20 +1460,28 @@ func (s *Server) forward(m *Machine) error {
 		}
 		m.Ports[i].Host = l.Addr().(*net.TCPAddr).Port
 		ls = append(ls, l)
-		go func(l net.Listener, guest int) {
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					return
-				}
-				go splice(c, m.Socket, guest)
-			}
-		}(l, p.Guest)
+		go accept(l, func(c net.Conn) { splice(c, m.Socket, p.Guest) })
 	}
 	s.mu.Lock()
 	s.forwards[m.Name] = ls
 	s.mu.Unlock()
 	return nil
+}
+
+// accept hands each connection to l to serve, until l is closed. One that can't be taken (the
+// daemon is out of descriptors, say) is not the listener's end: the next is waited for.
+func accept(l net.Listener, serve func(net.Conn)) {
+	for {
+		c, err := l.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		go serve(c)
+	}
 }
 
 // splice connects a host connection to a guest port, each way until it ends.
@@ -1463,9 +1499,7 @@ func splice(c net.Conn, sock string, guest int) {
 		close(done)
 	}()
 	_, _ = io.Copy(c, g)
-	if tc, ok := c.(*net.TCPConn); ok {
-		_ = tc.CloseWrite()
-	}
+	control.CloseWrite(c) // (TCP from a host port, a Unix socket from a link)
 	<-done
 }
 
@@ -1609,6 +1643,11 @@ func (s *Server) SnapshotWith(machine, name string, labels map[string]string) (*
 	s.mu.Lock()
 	t, ok := s.st.Templates[m.Template]
 	_, taken := s.st.Snapshots[name]
+	// Another save of the same name, still being written
+	taken = taken || s.snapshotting[name]
+	if ok && !taken {
+		s.snapshotting[name] = true
+	}
 	s.mu.Unlock()
 	if !ok {
 		return nil, errStatus(404, "%s: its template %s is gone", machine, m.Template)
@@ -1616,6 +1655,11 @@ func (s *Server) SnapshotWith(machine, name string, labels map[string]string) (*
 	if taken {
 		return nil, errStatus(409, "a snapshot called %s exists", name)
 	}
+	defer func() {
+		s.mu.Lock()
+		delete(s.snapshotting, name)
+		s.mu.Unlock()
+	}()
 	// Written where the machine may write: its own directory (a machine from before it had one:
 	// the jobs root's)
 	staging := m.Dir
@@ -1914,7 +1958,7 @@ func (s *Server) supervisorRoutes(mux Router) {
 			reply(w, nil, err)
 			return
 		}
-		v, err := s.UpdateSupervisor(r.PathValue("name"), req)
+		v, err := s.UpdateSupervisor(r.PathValue("name"), req) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 		reply(w, v, err)
 	})
 	mux.HandleFunc("POST /v1/supervisors/{name}/restart", func(w http.ResponseWriter, r *http.Request) {
@@ -1926,7 +1970,7 @@ func (s *Server) supervisorRoutes(mux Router) {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("DELETE /v1/supervisors/{name}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveSupervisor(r.PathValue("name")))
+		reply(w, map[string]any{"removed": r.PathValue("name")}, s.RemoveSupervisor(r.PathValue("name"))) //nolint:contextcheck // what this starts or stops is the daemon's, not the request's: a client going away must not cut it short
 	})
 }
 

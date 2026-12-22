@@ -82,6 +82,26 @@ func TestFingerprintBindsMachineAndBaseAssets(t *testing.T) {
 	}
 }
 
+// The limit on the guest's writes is the page's only when the site sets one (else machine-core.js's)
+func TestFSWriteLimit(t *testing.T) {
+	page, _ := render(t, Page{Title: "Demo", MemoryMB: 256, Network: "none", CPUs: 1, FSWriteLimitMB: 512})
+	lacks(t, "the page", page, "fs_write_limit_mb: 512 ,")
+	page, _ = render(t, Page{Title: "Demo", MemoryMB: 256, Network: "none", CPUs: 1})
+	if strings.Contains(page, "fs_write_limit_mb") {
+		t.Error("without a limit set, machine-core.js's default")
+	}
+}
+
+// A restored workspace with no kernel makes its machine only after reading its process: the page
+// takes it once booted
+func TestEmulatorTakenOnceBooted(t *testing.T) {
+	page, _ := render(t, Page{Title: "Demo", MemoryMB: 256, Network: "none", CPUs: 1, User: true})
+	at := strings.Index(page, "emulator = host.emulator;")
+	if booted := strings.Index(page, "booted?.then("); booted < 0 || at < booted {
+		t.Errorf("host.emulator is read at %d, before the machine booted (%d)", at, booted)
+	}
+}
+
 func TestOneCPUOffline(t *testing.T) {
 	page, dir := render(t, Page{Title: "Demo <1>", MemoryMB: 256, Network: "none", CPUs: 1, ConsoleCols: 90, ConsoleRows: 30})
 	for _, want := range []string{

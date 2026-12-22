@@ -98,9 +98,11 @@
   /** The address of a preview: `page` the agent page's address, `path` inside the preview. */
   function previewUrl(page, runtime, port, path = "/") {
     if (!RUNTIME.test(String(runtime))) throw new Error("runtime: a runtime's name, as list_runtimes gives it");
-    const p = checkPort(port);
-    const inside = checkPath(path);
-    return new URL(`${PREFIX}${runtime}/${p}${inside}`, new URL("./", page)).href;
+    const root = new URL(`${PREFIX}${runtime}/${checkPort(port)}/`, new URL("./", page)).href;
+    const url = new URL(root + checkPath(path).slice(1)).href;
+    // Its ".." resolved: /../ would be another page of this site, not the machine's
+    if (!url.startsWith(root)) throw new Error("path: a path in the preview, not above it");
+    return url;
   }
 
   function checkPort(port) {

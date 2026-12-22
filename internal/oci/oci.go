@@ -26,6 +26,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/filipecabaco/snowglobe/internal/docker"
+	"github.com/filipecabaco/snowglobe/internal/netguard"
 )
 
 // Image is an image's configuration and its layers, oldest first.
@@ -102,13 +103,23 @@ type client struct {
 	token string
 }
 
+// PublicOnlyEnv, when set, holds Pull to public addresses: the daemon sets it on the builds it
+// runs for requests from another host.
+const PublicOnlyEnv = "SNOWGLOBE_PUBLIC_ONLY"
+
 // Pull reads the linux/arm64 image at ref from its registry.
 func Pull(ref string) (*Image, error) {
 	r, err := ParseRef(ref)
 	if err != nil {
 		return nil, err
 	}
-	return (&client{http: http.DefaultClient, base: "https://" + r.Registry + "/v2/" + r.Repository}).pull(ref, r.Reference)
+	c := http.DefaultClient
+	if os.Getenv(PublicOnlyEnv) != "" {
+		// A build for another host: the registry, and wherever it sends the pull (its token
+		// endpoint, a blob's redirect), on public addresses only
+		c = netguard.Client(0)
+	}
+	return (&client{http: c, base: "https://" + r.Registry + "/v2/" + r.Repository}).pull(ref, r.Reference)
 }
 
 // pull reads the linux/arm64 image at reference (a tag or digest) from c's repository; ref names
@@ -286,8 +297,21 @@ func (c *client) manifest(reference string) (*manifest, error) {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	// Asked for by digest (a pinned reference, an index's entry): it must be that manifest, or a
+	// registry could serve any other, layers and all
+	if want, ok := strings.CutPrefix(reference, "sha256:"); ok {
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != want {
+			return nil, fmt.Errorf("manifest %s: content doesn't match its digest", reference)
+		}
+	} else if strings.Contains(reference, ":") {
+		return nil, fmt.Errorf("digest %s: only sha256 is supported", reference)
+	}
 	var m manifest
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&m); err != nil {
+	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
 	}
 	return &m, nil
@@ -552,6 +576,7 @@ type node struct {
 	h     tar.Header
 	data  string // a temporary file holding a regular file's contents
 	layer int
+	link  *node // for a hard link, the file it was made to
 }
 
 // Flatten writes the image's filesystem (its layers applied in order, whiteouts honoured, then
@@ -610,6 +635,9 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 			n.h.Name = name
 			if h.Typeflag == tar.TypeLink {
 				n.h.Linkname = strings.Trim(path.Clean("/"+h.Linkname), "/")
+				if n.link = nodes[n.h.Linkname]; n.link != nil && n.link.link != nil {
+					n.link = n.link.link // a link to a link is one to its file
+				}
 			}
 			if h.Typeflag == tar.TypeReg { // (tar.Reader gives a TypeRegA entry as TypeReg)
 				n.h.Typeflag = tar.TypeReg
@@ -674,6 +702,20 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 		}
 		return nil
 	}
+	// A hard link is the file it was made to: where a later layer took that one's name (deleted it,
+	// or put another there), it is written as a file of its own
+	for _, n := range nodes {
+		if n.link == nil {
+			continue
+		}
+		if n.link.h.Typeflag == tar.TypeReg && nodes[n.link.h.Name] == n.link {
+			n.h.Linkname = n.link.h.Name
+			continue
+		}
+		name := n.h.Name
+		n.h, n.data = n.link.h, n.link.data
+		n.h.Name = name
+	}
 	// Hard links after what they link to
 	for _, k := range names {
 		if nodes[k].h.Typeflag != tar.TypeLink {
@@ -686,7 +728,7 @@ func Flatten(layers []Layer, tmp string, w io.Writer) error {
 		n := nodes[k]
 		if n.h.Typeflag == tar.TypeLink {
 			if _, ok := nodes[n.h.Linkname]; !ok {
-				continue // its target was whited out
+				continue // to nothing any layer has
 			}
 			if err := write(n); err != nil {
 				return err

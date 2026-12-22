@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,10 +120,14 @@ func (s *Server) touch(machine string, delta int) {
 	defer s.svc.mu.Unlock()
 	a := s.svc.activity[machine]
 	if a == nil {
+		if delta < 0 {
+			return // forgotten meanwhile: there is nothing to count its end from
+		}
 		a = &activity{}
 		s.svc.activity[machine] = a
 	}
-	a.active += delta
+	// (Not below 0: it may be another machine's by now, of the same name)
+	a.active = max(a.active+delta, 0)
 	a.last = time.Now()
 }
 
@@ -282,6 +287,24 @@ func (s *Server) listenService(svc *Service) error {
 	}
 	s.svc.listeners[svc.Name] = nil
 	s.svc.mu.Unlock()
+	ls, err := openPorts(svc)
+	s.svc.mu.Lock()
+	if err != nil {
+		delete(s.svc.listeners, svc.Name)
+	} else {
+		s.svc.listeners[svc.Name] = ls
+	}
+	s.svc.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.acceptOn(svc, ls)
+	return nil
+}
+
+// openPorts listens on a service's host ports (filling in those the system picks): all of them, or
+// none.
+func openPorts(svc *Service) ([]net.Listener, error) {
 	var ls []net.Listener
 	for i, p := range svc.Ports {
 		l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(p.IP, strconv.Itoa(p.Host)))
@@ -289,19 +312,75 @@ func (s *Server) listenService(svc *Service) error {
 			for _, l := range ls {
 				_ = l.Close()
 			}
-			s.svc.mu.Lock()
-			delete(s.svc.listeners, svc.Name)
-			s.svc.mu.Unlock()
-			return errStatus(400, "port %s: %v", p, err)
+			return nil, errStatus(400, "port %s: %v", p, err)
 		}
 		svc.Ports[i].Host = l.Addr().(*net.TCPAddr).Port
 		ls = append(ls, l)
-		go s.acceptService(svc.Name, l, p.Guest)
 	}
-	s.svc.mu.Lock()
-	s.svc.listeners[svc.Name] = ls
-	s.svc.mu.Unlock()
-	return nil
+	return ls, nil
+}
+
+// acceptOn serves a service's host ports, as openPorts opened them.
+func (s *Server) acceptOn(svc *Service, ls []net.Listener) {
+	for i, l := range ls {
+		go s.acceptService(svc.Name, l, svc.Ports[i].Guest)
+	}
+}
+
+// relistenAfter is how soon a service's busy port is tried again, twice as long each time up to
+// relistenMost. (A variable so that tests needn't wait it out.)
+var relistenAfter = time.Second
+
+const relistenMost = 30 * time.Second
+
+// relisten holds the ports of a service that couldn't have them as the daemon started (another
+// program had one: an earlier daemon still going, say), trying until it does, the service is
+// removed or ctx is done.
+func (s *Server) relisten(ctx context.Context, name string) {
+	s.mu.Lock()
+	svc := s.st.Services[name]
+	s.mu.Unlock()
+	if svc == nil {
+		return
+	}
+	for wait := relistenAfter; ; wait = min(2*wait, relistenMost) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		// Not one removed since, nor another added by its name
+		s.mu.Lock()
+		ours := s.st.Services[name] == svc
+		mine := *svc
+		mine.Ports = slices.Clone(svc.Ports)
+		s.mu.Unlock()
+		if !ours {
+			return
+		}
+		ls, err := openPorts(&mine) //nolint:contextcheck // only the bind, at once
+		if err != nil {
+			continue
+		}
+		// Taken with the service still there and the daemon not stopping: who removes it, or stops,
+		// then closes them
+		s.mu.Lock()
+		s.svc.mu.Lock()
+		if s.st.Services[name] != svc || s.closing || ctx.Err() != nil {
+			s.svc.mu.Unlock()
+			s.mu.Unlock()
+			for _, l := range ls {
+				_ = l.Close()
+			}
+			return
+		}
+		s.svc.listeners[name] = ls
+		s.svc.mu.Unlock()
+		s.mu.Unlock()
+		s.acceptOn(&mine, ls) //nolint:contextcheck // what a connection starts is the daemon's, stopped by stopAll, not by ctx
+		s.note("service.listening", "service "+name, "on %s, busy until now", portList(mine.Ports))
+		return
+	}
 }
 
 // closeListeners lets go of a service's host ports.
@@ -315,22 +394,16 @@ func (s *Server) closeListeners(name string) {
 }
 
 func (s *Server) acceptService(name string, l net.Listener, guest int) {
-	for {
-		c, err := l.Accept()
+	accept(l, func(c net.Conn) {
+		m, err := s.pickReplica(name)
 		if err != nil {
+			s.note("service.error", "service "+name, "%v", err)
+			_ = c.Close()
 			return
 		}
-		go func() {
-			m, err := s.pickReplica(name)
-			if err != nil {
-				s.note("service.error", "service "+name, "%v", err)
-				_ = c.Close()
-				return
-			}
-			defer s.touch(m.Name, -1)
-			splice(c, m.Socket, guest)
-		}()
-	}
+		defer s.touch(m.Name, -1)
+		splice(c, m.Socket, guest)
+	})
 }
 
 // replicas are a service's machines, by name.

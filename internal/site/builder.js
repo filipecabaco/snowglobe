@@ -322,7 +322,7 @@ echo "undid the last change (step $sg_n); $(ls "$sg_h" | wc -l) more kept"
       const bytes = enc.encode(f.content);
       total += bytes.length;
       jobFiles[`f${i}`] = bytes;
-      lines.push(`f=${quote(p)}; mkdir -p -- "$(dirname -- "$f")"; cat "$sg_in/f${i}" >"$f.sgnew"`);
+      lines.push(`f=${quote(p)}; mkdir -p -- "$(dirname -- "$f")"; [ ! -f "$f" ] || cp -p -- "$f" "$f.sgnew"; cat "$sg_in/f${i}" >"$f.sgnew"`);
       finals.push(`f=${quote(p)}; mv -f -- "$f.sgnew" "$f"`);
     });
     if (total > MAX_WRITE_TOTAL) throw new Error(`files: ${total} bytes in all; at most ${MAX_WRITE_TOTAL} (1 MiB) in one call`);

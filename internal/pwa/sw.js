@@ -67,8 +67,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          // Only this site's page, loaded: not an error during a deploy, nor where a redirect led
+          if (response.status === 200 && response.type === "basic" && !response.redirected) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
           return isolate(response);
         })
         .catch(() => caches.match(request, { ignoreSearch: true }).then((hit) => isolate(hit) || caches.match("./").then(isolate))),

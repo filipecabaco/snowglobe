@@ -97,7 +97,8 @@ A service holds host ports; each connection (or job) goes to the least busy repl
 job for `--idle` stop, down to `--min`; with `--min 0` the next request forks one again (~20 ms
 to an answer when the template is a snapshot with its server listening). `--state keep` (one
 replica) saves the replica before it stops and starts the next one from that save; `discard`
-starts each from the template.
+starts each from the template. A host port
+another program has as the daemon starts again is tried until it is free (1 s apart, up to 30 s).
 
 A health check (`[services.N.health]`) catches replicas that are running but broken: the reaper
 already drops a machine whose process died. It is an HTTP GET to a guest port whose status must be

@@ -92,6 +92,13 @@
     #sessions label { display: grid; gap: 5px; color: #aaa; }
     #sessions select, #session-filename { width: 100%; min-width: 0; box-sizing: border-box; }
     #session-folder-location, #session-detail { overflow-wrap: anywhere; }
+    .session-offer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .sg-ask { max-width: min(440px, 90vw); background: #1b1b1b; color: #eee; border: 1px solid #555; border-radius: 8px; padding: 18px; }
+    .sg-ask::backdrop { background: #000a; }
+    .sg-ask h2 { margin: 0 0 8px; font-size: 15px; overflow-wrap: anywhere; }
+    .sg-ask input { width: 100%; box-sizing: border-box; }
+    .sg-ask-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .sg-ask-danger { color: #ff9e80; }
     #terminal-wrap { position: relative; display: flex; flex: 1; min-height: 0; }
     #session-paused { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px;
       background: #000b; color: #eee; text-align: center; z-index: 1; }
@@ -177,8 +184,8 @@
     }
     {{- end}}
     const status = document.getElementById("status");
-    document.getElementById("reset").addEventListener("click", () => {
-      if (confirm("Reload this workspace? Changes since the last save may be lost. Your saved work is kept.")) forgetAndReload();
+    document.getElementById("reset").addEventListener("click", async () => {
+      if (await sessions.confirm("Changes since the last save may be lost. Your saved work is kept.", { title: "Reload this workspace?", yes: "Reload" })) forgetAndReload();
     });
 
     // Follow the visual viewport: on phones it shrinks when the keyboard opens, while the layout
@@ -246,6 +253,10 @@
       memory_mb: {{.MemoryMB}},
       cpus,
       jit: {{.JIT}},
+      {{- if .FSWriteLimitMB}}
+      // What the guest's writes may keep in this page (else machine-core.js's default, with no kernel)
+      fs_write_limit_mb: {{.FSWriteLimitMB}},
+      {{- end}}
       {{- if .FreePageReporting}}
       // Saved with free page reporting (the memory the guest freed left out): the same device here
       free_page_reporting: true,
@@ -281,7 +292,8 @@
     // The terminal is set up (and the screen replayed) before the guest runs. A restored workspace
     // brings its state, and with no kernel its program's process; else the site's own
     const booted = isolationNeeded ? null : host.boot(sessions.initialState ?? versioned("system/state.bin.zst"), "raw", sessions.processState ?? null, sessions.processSavedAt ?? null);
-    const emulator = host.emulator;
+    // Set once booted: a restored workspace's machine is made only after its process is read
+    let emulator = null;
     // For tests and benchmarks: the machine (console_input, the console event)
     window.snowglobe = { get emulator() { return host.emulator; }, memory: () => host.memoryReport() };
     if (SnowglobeMemoryDebug.enabled()) SnowglobeMemoryDebug.mount(document.body, async () => [{ name: document.title, snapshot: await host.memoryReport().catch(() => null) }]);
@@ -347,41 +359,23 @@
       clearTimeout(readingGone);
       readingGone = setTimeout(() => { reading.hidden = true; }, 15000);
     });
+    // Whether the machine has started: a failure from then on is no reason to reload (session-ui.js)
+    let running = false;
     host.on("error", (error) => {
-      // A stale copy (an offline cache from an earlier build, served by an older service worker)
-      // doesn't match this page: start over from the network, once
-      let retried = false;
-      try { retried = sessionStorage.getItem("snowglobe-refreshed:" + sessions.scope) === "1"; } catch {}
-      if (!retried) {
-        try { sessionStorage.setItem("snowglobe-refreshed:" + sessions.scope, "1"); } catch {}
-        setStatus("loading", "refreshing");
-        forgetAndReload();
-        return;
-      }
-      sessions.blocked = true;
-      sessions.message("Workspace could not start", true, "Your saves are kept. Choose Backup file to download a saved copy, or open Saved workspaces to start fresh.", error.message);
-      sessions.controls();
-      setStatus("error", `failed: ${error.message || error}`);
+      const said = sessions.startFailure(error, { running, refresh: forgetAndReload });
+      if (said) setStatus(...said);
     });
-    host.on("stop", ({ reason, code, message }) => {
-      if (reason === "exit") setStatus("stopped", `exited (${code})`);
-      else if (reason === "fault") setStatus("error", `crashed: ${message || "a fault"}`);
-      else setStatus("stopped", reason === "poweroff" ? "powered off" : `stopped (${reason})`);
-      // With no kernel, the program is the machine: once it has ended there is nothing left to
-      // save, and a save would replace the last one (its program still running) with its end
-      if (user) {
-        sessions.blocked = true;
-        sessions.message(reason === "exit" ? "The program exited" : "The program crashed", false,
-          "Saving is off, so your last save is kept. Reload to start again from it (or from the beginning, with none).");
-        sessions.controls();
-      }
-    });
+    // Over for good (powered off, crashed, its program ended): saving goes off, the last save is
+    // offered
+    host.on("stop", (stop) => setStatus(...sessions.stopped(stop, { user })));
 
     // The app's console output up to the snapshot, so the terminal shows what it printed
     const screen = sessions.replay ? Promise.resolve(null) : fetch(versioned("system/console.bin"))
       .then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
 
     booted?.then(async () => {
+      emulator = host.emulator;
+      running = true;
       try { sessionStorage.removeItem("snowglobe-refreshed:" + sessions.scope); } catch {}
       performance.mark("snowglobe:ready");
       run.readyAt = Date.now();
@@ -456,6 +450,7 @@
       // Request eviction protection, but never assume it is granted.
       navigator.storage?.persist?.().catch(() => {});
     }).catch(error => {
+      if (sessions.ended) return; // it stopped as it started: said already
       sessions.blocked = true;
       sessions.message("Workspace could not start", true, "Your saves are kept. Choose Backup file to download a saved copy, or open Saved workspaces to start fresh.", error.message);
       sessions.controls();

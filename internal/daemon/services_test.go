@@ -34,6 +34,13 @@ func echo(t *testing.T, port int, s string) string {
 	return string(got)
 }
 
+// quickRelisten tries a busy port again every 20 ms or so
+func quickRelisten(t *testing.T) {
+	old := relistenAfter
+	relistenAfter = 20 * time.Millisecond
+	t.Cleanup(func() { relistenAfter = old })
+}
+
 func running(t *testing.T, c *Client, svc string) []Replica {
 	t.Helper()
 	s, err := c.Service(svc)
@@ -243,6 +250,61 @@ func TestAServiceComesBackWithItsDaemon(t *testing.T) {
 	}
 }
 
+// A port another program has as the daemon starts is the service's again once it is let go of
+func TestAServiceWhosePortWasBusyAtTheRestartGetsItLater(t *testing.T) {
+	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
+	fastScaling(t)
+	quickRelisten(t)
+	dir := shortTemp(t)
+	d := startDaemon(t, dir, Options{})
+	if _, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]int{}
+	for _, name := range []string{"web", "gone"} {
+		svc, err := d.c.AddService(Service{Name: name, Template: "t", Ports: []Port{{IP: "127.0.0.1", Guest: 80}}, Idle: Duration(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports[name] = svc.Ports[0].Host
+	}
+	d.stop(t)
+	hold := func(name string) net.Listener {
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ports[name]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	web, gone := hold("web"), hold("gone")
+	d = startDaemon(t, dir, Options{})
+	defer d.stop(t)
+	open := func(name string) bool {
+		for _, p := range d.s.Ports() {
+			if p.Name == name {
+				return p.Open
+			}
+		}
+		return false
+	}
+	if open("web") {
+		t.Error("said to be open while another program has it")
+	}
+	time.Sleep(100 * time.Millisecond)
+	_ = web.Close()
+	waitFor(t, func() bool { return open("web") })
+	if got := echo(t, ports["web"], "back"); got != "back" {
+		t.Errorf("once the port was free: %q", got)
+	}
+	// One removed meanwhile is not tried again
+	if err := d.c.RemoveService("gone"); err != nil {
+		t.Fatal(err)
+	}
+	_ = gone.Close()
+	time.Sleep(200 * time.Millisecond)
+	_ = hold("gone").Close()
+}
+
 func TestDurationsAreReadableJSON(t *testing.T) {
 	var d Duration
 	for in, want := range map[string]time.Duration{`"5m"`: 5 * time.Minute, `"1h30m"`: 90 * time.Minute, `1000000000`: time.Second} {
@@ -340,5 +402,64 @@ func TestAServiceOutlivesItsTemplatesServer(t *testing.T) {
 	}
 	if out := output(t)(c.ServiceJob("web", control.JobRequest{Cmd: "x"})); out != "x: 1\n" {
 		t.Errorf("a job: %q", out)
+	}
+}
+
+func TestAConnectionEndingAfterItsMachineIsForgottenLeavesNoCount(t *testing.T) {
+	s := &Server{svc: newServices()}
+	s.touch("web-1", 1)
+	s.forget("web-1")
+	s.touch("web-1", -1)
+	if a := s.svc.activity["web-1"]; a != nil {
+		t.Errorf("counted: %+v", a)
+	}
+	// Another machine of the same name isn't less busy for it
+	s.touch("web-1", 0)
+	s.touch("web-1", -1)
+	if a := s.svc.activity["web-1"]; a.active != 0 {
+		t.Errorf("active: %d", a.active)
+	}
+}
+
+// flaky is a listener whose first Accept fails as one out of descriptors does.
+type flaky struct {
+	net.Listener
+	failed bool
+}
+
+func (f *flaky) Accept() (net.Conn, error) {
+	if !f.failed {
+		f.failed = true
+		return nil, &net.OpError{Op: "accept", Net: "tcp", Err: syscall.EMFILE}
+	}
+	return f.Listener.Accept()
+}
+
+func TestAPortIsStillServedAfterAConnectionCouldNotBeTaken(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		accept(&flaky{Listener: l}, func(c net.Conn) {
+			_, _ = c.Write([]byte("hi"))
+			_ = c.Close()
+		})
+	}()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if got, err := io.ReadAll(c); string(got) != "hi" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	_ = l.Close()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("still accepting once closed")
 	}
 }

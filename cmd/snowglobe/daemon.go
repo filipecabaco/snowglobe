@@ -57,7 +57,6 @@ func runDaemon(args []string) error {
 	buildTimeout := fs.Duration("build-timeout", 0, "")
 	maxContext := fs.String("max-context", "1G", "")
 	maxArtifact := fs.String("max-artifact", "8G", "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -292,7 +291,6 @@ func runUp(args []string) error {
 		return nil
 	})
 	hf := addHealthFlags(fs)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	positional, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -400,7 +398,6 @@ func runService(args []string) error {
 		fs.StringVar(&req.State, "state", "discard", "")
 		// A health check: --health-http PORT[/PATH] or --health-cmd CMD, and how it heals
 		hf := addHealthFlags(fs)
-		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 		positional, err := parse(fs, args[1:])
 		if err != nil {
 			return err

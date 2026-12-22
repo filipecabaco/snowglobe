@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -259,5 +261,81 @@ func TestEgressIsNoneInternetOrPrivate(t *testing.T) {
 	defer func() { _ = d.c.RemoveTemplate("py") }()
 	if t1.Egress != "none" {
 		t.Errorf("egress: %q", t1.Egress)
+	}
+}
+
+func TestALinksConnectionEndsWhenItsTargetIsDoneSending(t *testing.T) {
+	dir := shortTemp(t)
+	ln, err := net.Listen("unix", filepath.Join(dir, "m.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		r := bufio.NewReader(c)
+		_, _ = r.ReadBytes('\n')
+		// It answers, is done sending, and waits for the client to be
+		_, _ = io.WriteString(c, "{\"connected\":80}\nbye")
+		_ = c.(*net.UnixConn).CloseWrite()
+		_, _ = io.Copy(io.Discard, r)
+		_ = c.Close()
+	}()
+	// A link's client is on a Unix socket
+	front, err := net.Listen("unix", filepath.Join(dir, "l.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = front.Close() }()
+	go func() {
+		if c, err := front.Accept(); err == nil {
+			splice(c, filepath.Join(dir, "m.sock"), 80)
+		}
+	}()
+	c, err := net.Dial("unix", filepath.Join(dir, "l.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	if got, err := io.ReadAll(c); string(got) != "bye" || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestLinksAddedTogetherAllReachTheirMachine(t *testing.T) {
+	d, _ := serviceDaemon(t)
+	for _, n := range []string{"web", "db"} {
+		if _, err := d.c.Up(Up{Template: "t", Name: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web, err := d.c.Machine("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It takes the first link's set in after the second's
+	slow := web.Socket + ".slowlinks"
+	if err := os.WriteFile(slow, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add := func(as string) error {
+		_, err := d.c.AddLink(Link{Name: as, From: "web", To: "db", ToKind: KindMachine, Port: 5432, As: as})
+		return err
+	}
+	first := make(chan error, 1)
+	go func() { first <- add("one") }()
+	waitFor(t, func() bool { _, err := os.Stat(slow); return err != nil })
+	if err := add("two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if ls := linksOf(t, d, "web"); len(ls) != 2 {
+		t.Errorf("the machine's links: %+v", ls)
 	}
 }

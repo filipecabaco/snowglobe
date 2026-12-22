@@ -2,6 +2,8 @@ package site
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -51,6 +53,7 @@ func TestWriteAgentPageNamedMachine(t *testing.T) {
 	root := t.TempDir()
 	run := agentRun("Python", 1)
 	run["network"] = "fetch"
+	run["fs_write_limit_mb"] = 512
 	run["agent"].(map[string]any)["name"] = "python"
 	fakeSite(t, root, "python-agent", run, "armless")
 	fakeSite(t, root, "python", map[string]any{"title": "Python", "memory_mb": 512, "network": "none", "cpus": 1}, "armless") // the page for people: no agent
@@ -58,7 +61,7 @@ func TestWriteAgentPageNamedMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runtimes) != 1 || runtimes[0].Name != "python" || runtimes[0].Base != "../python-agent/" || runtimes[0].Network != "fetch" {
+	if len(runtimes) != 1 || runtimes[0].Name != "python" || runtimes[0].Base != "../python-agent/" || runtimes[0].Network != "fetch" || runtimes[0].FSWriteLimitMB != 512 {
 		t.Fatalf("runtimes: %+v", runtimes)
 	}
 	if _, err := os.Stat(filepath.Join(root, AgentDir, "python", "index.html")); err != nil {
@@ -166,8 +169,10 @@ func TestWriteAgentPage(t *testing.T) {
 	if want, _ := Fingerprint(filepath.Join(root, "python"), Page{MemoryMB: 512, CPUs: 1, Network: "none"}); py.BuildID != want {
 		t.Errorf("build id %s, want %s", py.BuildID, want)
 	}
-	if man.Armless.JS != "../duckdb/armless/armless.js" || man.Armless.Wasm != "../duckdb/armless/armless.wasm" || man.Xterm != "../duckdb/xterm/" ||
-		man.Armless.WasmSMP != "../java/armless/armless-smp.wasm" {
+	// Each armless file carries its content's version, so a cache can't pair two builds
+	v := func(s string) string { sum := sha256.Sum256([]byte(s)); return "?v=" + hex.EncodeToString(sum[:])[:16] }
+	if man.Armless.JS != "../duckdb/armless/armless.js"+v("armless") || man.Armless.Wasm != "../duckdb/armless/armless.wasm"+v("wasm") || man.Xterm != "../duckdb/xterm/" ||
+		man.Armless.WasmSMP != "../java/armless/armless-smp.wasm"+v("wasm-smp") {
 		t.Errorf("shared files: %+v %s", man.Armless, man.Xterm)
 	}
 	// One set of tools reaches every machine: shared only with the origins every site shares with

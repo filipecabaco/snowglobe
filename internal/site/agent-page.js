@@ -5,8 +5,9 @@
 // to connect an agent, undo and revert. Below, the machines: their list and state,
 // the awake limit, the command form (agent-panel.js), the preview, the copy form, the terminal of
 // the selected machine. And the WebMCP tools. Everything here runs only in answer
-// to someone: a click, a key, an agent's call, and every run, copy and preview, whoever asks, needs
-// the person at the page to allow it once. The address only preselects (?runtime=<name>).
+// to someone: a click, a key, an agent's call. Agents run commands, copy files and open previews
+// without the page asking the person first. A previewed page runs as a page of this site, so
+// previewing a machine trusts it. The address only preselects (?runtime=<name>).
 //
 // Its service worker (sw.js) makes the page cross-origin isolated, which machines on several CPUs
 // need, and carries the preview's requests to it: the first visit installs it and reloads once.
@@ -86,7 +87,7 @@
   ask.granted = () => true;
   const scheduler = new SnowglobeScheduler.Scheduler({ onchange: () => render() });
   const confirmFresh = (m) => SnowglobeWebMCP.confirmInPage(doc,
-    `${m.title}: its saved files are deleted, and its next command starts from the machine as built. This cannot be undone.`,
+    `${m.title}: its saved files are deleted (one kept from an earlier version too), and its next command starts from the machine as built. This cannot be undone.`,
     { title: `Start ${m.name} fresh?`, yes: "Start fresh", no: "Keep it", danger: true });
   const api = SnowglobeOrchestrator.createAgents(manifest, {
     pageUrl: location.href, scheduler, Machine: SnowglobeMachine.Machine, createMachine: SnowglobeHost.createMachine,
@@ -246,6 +247,13 @@
     render();
   }
 
+  async function download(name) {
+    const { blob, filename } = await api.exportSave(name);
+    const url = URL.createObjectURL(blob);
+    Object.assign(doc.createElement("a"), { href: url, download: filename }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
   const button = (label, fn, aria) => {
     const b = doc.createElement("button");
     b.type = "button";
@@ -292,8 +300,10 @@
     if (d.state === "asleep") facts.push(d.saved ? `saved ${new Date(d.savedAt ?? Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "not started");
     if (d.memoryMB) facts.push(`${d.memoryMB} MB`);
     if (d.wakeSeconds != null && d.state !== "asleep") facts.push(`woke in ${d.wakeSeconds} s`);
-    if (d.state === "failed") facts.push(d.error);
+    if (d.state === "failed") facts.push(d.error.replace(/^crashed/, "Crashed"));
     if (d.unsaved) facts.push("not saved yet");
+    if (d.memoryOnly) facts.push("not saved, kept only in this tab");
+    if (d.olderSave) facts.push("an earlier version's save is kept, which this one can't open (Start fresh deletes it)");
     if (d.filesUnreachable) facts.push(d.filesUnreachable);
     if (d.cpus > 1) facts.push(`${d.cpus} CPUs`);
     if (d.previewPorts.length) facts.push(`preview: port ${d.previewPorts.join(", ")}`);
@@ -302,9 +312,12 @@
     const parts = facts.map((f) => Object.assign(doc.createElement("span"), { textContent: f }));
     const acts = doc.createElement("span");
     acts.className = "acts";
-    if (d.state === "failed") acts.append(button("Retry", () => api.retry(m.name), `Retry ${m.name}`));
+    if (d.state === "failed") {
+      acts.append(button(d.saved ? "Restart from last save" : "Retry", () => api.retry(m.name), d.saved ? `Restart ${m.name} from its last save` : `Retry ${m.name}`));
+      if (d.saved) acts.append(button("Download last save", () => download(m.name), `Download ${m.name}'s last save`));
+    }
     if (d.state === "awake") acts.append(button("Suspend", () => api.suspend(m.name), `Suspend ${m.name}`));
-    if ((d.saved || d.state === "awake") && d.state !== "busy") acts.append(button("Start fresh…", () => api.startFresh(m.name), `Start ${m.name} fresh`));
+    if ((d.saved || d.olderSave || d.state === "awake") && d.state !== "busy") acts.append(button("Start fresh…", () => api.startFresh(m.name), `Start ${m.name} fresh`));
     if (acts.childElementCount) parts.push(acts);
     // Rebuilt only when it changed, so focus on a button survives the frequent redraws
     const key = facts.join("|") + "|" + [...acts.children].map((b) => b.textContent).join(",");
@@ -437,7 +450,8 @@
     previewTab.href = p.url;
     navigate(p.url);
     previewNote.textContent = `${p.runtime}'s port ${p.port}, at ${p.base}. The machine stays awake while the preview is open; ` +
-      `the page in it reaches other machines at ${p.base.replace(/[^/]+\/\d+\/$/, "")}<runtime>/<port>/.`;
+      `the page in it reaches other machines at ${p.base.replace(/[^/]+\/\d+\/$/, "")}<runtime>/<port>/. ` +
+      "What it serves runs as a page of this site, with what this site keeps in this browser and these machines in reach: preview only what you trust.";
     render();
   }
 
@@ -1091,11 +1105,12 @@
   const revertBtn = $("revert-start");
   if (!hasWeb) { undoBtn.hidden = true; revertBtn.hidden = true; }
   async function revert(to) {
+    // Asked before the buttons are disabled: the dialog gives the focus back to the one it came from
+    if (to === "start" && !(await SnowglobeWebMCP.confirmInPage(doc,
+      "web's app goes back to how it was before the first change in this machine. Undo last change brings this back.",
+      { title: "Revert the app to the starter?", yes: "Revert", no: "Keep it", danger: true }))) return;
     undoBtn.disabled = revertBtn.disabled = true;
     try {
-      if (to === "start" && !(await SnowglobeWebMCP.confirmInPage(doc,
-        "web's app goes back to how it was before the first change in this machine. Undo last change brings this back.",
-        { title: "Revert the app to the starter?", yes: "Revert", no: "Keep it", danger: true }))) return;
       const r = await api.revert({ runtime: "web", to }, { source: "form" });
       sayBuilder(`${r.output}${r.changes ? ` ${B.summary(r.changes)}.` : ""}`);
     } catch (e) {

@@ -29,7 +29,7 @@ function setup({ budget = 2, confirm = true, man = manifest, options = {}, tcp =
       base, config, transport, scripts,
       on: (ev, fn) => { (listeners[ev] ??= []).push(fn); return () => {}; },
       emit: (ev, p) => (listeners[ev] ?? []).forEach((fn) => fn(p)),
-      boot: async (state = config.initial_state) => { log.push(`boot ${config.name} from ${state instanceof Blob ? await state.text() : state}`); },
+      boot: async (state = config.initial_state, _encoding, _process, savedAt) => { h.savedAt = savedAt; log.push(`boot ${config.name} from ${state instanceof Blob ? await state.text() : state}`); },
       run: async () => {},
       alive: true,
       capture: async () => {
@@ -41,7 +41,10 @@ function setup({ budget = 2, confirm = true, man = manifest, options = {}, tcp =
       destroy: async () => { if (h.alive) log.push(`end ${config.name}`); h.alive = false; h.emit('link', { kind: 'gone' }); },
       // What the page said to its guest's link connections: [cid, kind, text?]
       linked: [],
+      // How much of what its guest sent the page said was taken: [cid, bytes]
+      taken: [],
       linkIn: async (cid, kind, bytes) => {
+        if (kind === 'sent') { h.taken.push([cid, bytes]); return true; }
         h.linked.push(bytes ? [cid, kind, new TextDecoder().decode(bytes)] : [cid, kind]);
         if (!h.alive) throw new Error('the machine is not running');
         return true;
@@ -350,7 +353,18 @@ test('a reload would lose what an awake machine did since its last save: unsaved
   await settle();
   // No storage in this test: the suspend keeps it in the tab only, which a reload loses too
   await api.suspend('postgres');
-  assert.deepEqual(api.unsaved(), [], 'asleep: nothing more to lose by reloading than it already has');
+  assert.deepEqual(api.unsaved(), ['postgres']);
+});
+
+test('a machine asleep with its state saved has nothing to lose by a reload', async () => {
+  await withStore(new Map(), async () => {
+    const { api, host } = setup();
+    const j = await api.runCommand({ runtime: 'postgres', command: 'touch x' });
+    host('postgres').finish(j.jobId, '');
+    await settle();
+    await api.suspend('postgres');
+    assert.deepEqual(api.unsaved(), []);
+  });
 });
 
 test('the awake limit: lowered, idle machines are suspended least recently used first, never a busy one', async () => {
@@ -1444,4 +1458,200 @@ test('a fleet health check never wakes a machine, waits for no job, and isn\'t u
   const j = await api.runCommand({ runtime: 'python', command: 'sleep 9' });
   assert.equal(await api.healthCheck({ runtime: 'python', cmd: 'true' }), null, 'beside a job: checked another time');
   h.finish(j.jobId, '');
+});
+
+// ---------------------------------------------------------------- saves, crashes and holds
+
+// A stand-in IndexedDB for SaveSlot; `locked` refuses the tab's lock that many times
+async function withStore(records, fn, { locked = 0 } = {}) {
+  const S = globalThis.SnowglobeSessions;
+  const orig = { acquireLock: S.acquireLock, open: S.BrowserStore.open };
+  S.acquireLock = async () => { if (locked-- > 0) throw new Error('Another tab owns these sessions.'); return () => {}; };
+  S.BrowserStore.open = async () => ({ list: async () => [...records.values()], get: async (id) => records.get(id),
+    put: async (c) => records.set(c.id, c), remove: async (id) => records.delete(id) });
+  try { return await fn(require('./orchestrator.js').SaveSlot); } finally { Object.assign(S, { acquireLock: orig.acquireLock }); S.BrowserStore.open = orig.open; }
+}
+const record = (build, text) => ({ version: 1, id: 'machine', name: 'Python', config: { build }, savedAt: 1, encoding: 'raw', state: new Blob([text]) });
+
+test('a save from an earlier build is kept: the new build saves beside it, and start fresh deletes both', async () => {
+  const records = new Map([['machine', record('old', 'precious')]]);
+  await withStore(records, async (SaveSlot) => {
+    const slot = new SaveSlot('/agent/python', { build: 'new' }, 'Python');
+    assert.equal(await slot.load(), null, 'it can\'t be restored');
+    assert.equal(slot.older, true);
+    await slot.save({ encoding: 'raw', state: new Blob(['fresh']) });
+    assert.equal(await records.get('machine').state.text(), 'precious');
+    // The next page load finds this build's own
+    const again = new SaveSlot('/agent/python', { build: 'new' }, 'Python');
+    assert.equal(await (await again.load()).state.text(), 'fresh');
+    await again.clear();
+    assert.equal(records.size, 0);
+  });
+});
+
+test('a save this machine never saw (storage was another tab\'s at its wake) is not overwritten', async () => {
+  const records = new Map([['machine', record('b', 'precious')]]);
+  await withStore(records, async (SaveSlot) => {
+    const slot = new SaveSlot('/agent/python', { build: 'b' }, 'Python');
+    assert.equal(await slot.load(), null, 'no storage at the wake: it starts fresh');
+    await assert.rejects(slot.save({ encoding: 'raw', state: new Blob(['fresh']) }), /isn't overwritten/);
+    assert.match(slot.error, /isn't overwritten/);
+    assert.equal(await records.get('machine').state.text(), 'precious');
+    await slot.clear(); // start fresh: the person's choice
+    await slot.save({ encoding: 'raw', state: new Blob(['fresh']) });
+    assert.equal(await records.get('machine').state.text(), 'fresh');
+  }, { locked: 1 });
+});
+
+test('a CPU crash while waking or suspending fails the machine, with what it said', async () => {
+  const fault = { reason: 'fault', message: 'CPU 0 crashed: unreachable' };
+  const s = setup();
+  const j = await s.api.runCommand({ runtime: 'python', command: 'true' });
+  s.host('python').finish(j.jobId, '');
+  await settle();
+  const h = s.host('python');
+  h.capture = async () => { h.emit('stop', fault); throw new Error('armless: the machine has crashed'); };
+  assert.equal(await s.api.suspend('python'), false);
+  await settle();
+  let d = s.api._describe(s.api._get('python'));
+  assert.equal(d.state, 'failed');
+  assert.equal(d.error, 'crashed: CPU 0 crashed: unreachable');
+  assert.equal(h.alive, false);
+
+  // Waking: the crash comes while it boots
+  const w = setup({ options: {} });
+  const make = w.api._get('duckdb');
+  const waking = w.api.wake('duckdb');
+  const rejected = assert.rejects(waking, /crashed/);
+  await new Promise((r) => queueMicrotask(r));
+  while (!w.host('duckdb')) await new Promise((r) => queueMicrotask(r));
+  w.host('duckdb').emit('stop', fault);
+  await rejected;
+  await settle();
+  d = w.api._describe(make);
+  assert.equal(d.state, 'failed');
+  assert.equal(d.error, 'crashed: CPU 0 crashed: unreachable');
+});
+
+test('a link\'s request with no preview lets its machine go once answered', async () => {
+  const { api } = setup({ man: appManifest, options: { isolated: true } });
+  await api.setLinks([{ from: 'web', to: 'supabase', port: 54321, as: 'db.internal' }]);
+  await api.runCommand({ runtime: 'supabase', command: 'true' });
+  const sent = [];
+  await api.previewRequest({ runtime: 'supabase', port: 54321, method: 'GET', path: '/', headers: [], prefix: '/p', origin: 'https://x.example' }, (m) => sent.push(m));
+  assert.equal(sent[0].type, 'head');
+  assert.deepEqual(api._describe(api._get('supabase')).previewPorts, []);
+});
+
+test('links over TCP: the guest is told what the server took, so it can be slowed down', async () => {
+  const { st, web } = await linked();
+  web.emit('link', { cid: 1, kind: 'open', runtime: 'supabase', port: 5432 });
+  await settle();
+  st.all[0].onconnect();
+  await settle();
+  web.emit('link', { cid: 1, kind: 'data', bytes: new Uint8Array(1000) });
+  await settle();
+  assert.deepEqual(web.taken, [[1, 1000]]);
+});
+
+test('with no storage a suspended machine says it is kept only in this tab, and its save can be downloaded', async () => {
+  const S = globalThis.SnowglobeSessions;
+  const orig = S.acquireLock;
+  S.acquireLock = async () => { throw new Error('Another tab owns these sessions.'); };
+  try {
+    const { api, host } = setup();
+    const j = await api.runCommand({ runtime: 'python', command: 'true' });
+    host('python').finish(j.jobId, '');
+    await settle();
+    await api.suspend('python');
+    assert.equal(api._describe(api._get('python')).memoryOnly, true);
+    const { blob, filename } = await api.exportSave('python');
+    assert.equal(filename, 'python.snowglobe');
+    assert.equal(await (await S.decodeBackup(blob)).state.text(), 'saved-python');
+  } finally { S.acquireLock = orig; }
+});
+
+test('of earlier builds\' saves only the latest is kept: a new build doesn\'t leave one more each time', async () => {
+  const records = new Map();
+  await withStore(records, async (SaveSlot) => {
+    for (const build of ['a', 'b', 'c', 'd']) {
+      const slot = new SaveSlot('/agent/python', { build }, 'Python');
+      await slot.load();
+      await slot.save({ encoding: 'raw', state: new Blob([build]) });
+      for (const c of records.values()) c.savedAt -= 1000; // the next build comes later
+    }
+  });
+  assert.deepEqual([...records.values()].map((c) => c.config.build).sort(), ['c', 'd']);
+});
+
+test('a wake says when its state was saved, for a program with no kernel to go on by the time since', async () => {
+  const wake = async () => {
+    const { api, host } = setup({ options: { now: () => 5000 } });
+    const j = await api.runCommand({ runtime: 'python', command: 'true' });
+    host('python').finish(j.jobId, '');
+    await settle();
+    await api.suspend('python');
+    await api.wake('python');
+    return host('python').savedAt;
+  };
+  assert.equal(await wake(), 5000, 'kept in the tab');
+  const records = new Map();
+  const at = await withStore(records, wake);
+  assert.equal(at, records.get('machine').savedAt, 'from the storage');
+});
+
+test('open_preview: a path\'s #fragment is the page\'s own, not sent to the server', async () => {
+  let head = '';
+  const tcp = () => {
+    const c = { write: (b) => { head += new TextDecoder().decode(b); setImmediate(() => c.ondata(new TextEncoder().encode('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'))); }, end() {}, abort() {} };
+    setImmediate(() => c.onconnect());
+    return c;
+  };
+  const { api } = setup({ man: appManifest, tcp, options: { isolated: true } });
+  const r = await api.openPreview({ runtime: 'web', port: 4173, path: '/app?x=1#/settings' });
+  assert.match(head, /^GET \/app\?x=1 HTTP/);
+  assert.match(r.url, /#\/settings$/);
+});
+
+test('open_preview: a path that leaves the preview is refused, and nothing opens', async () => {
+  const { api, log } = setup({ man: appManifest, options: { isolated: true } });
+  await assert.rejects(api.openPreview({ runtime: 'web', port: 4173, path: '/../../../../python/' }), /not above it/);
+  assert.equal(await api.preview(), null);
+  assert.deepEqual(log, []);
+});
+
+test('closing the preview leaves a link\'s request under way: its machine is held until it is answered', async () => {
+  const conns = [];
+  const tcp = (port) => {
+    const c = { write() {}, end() {}, abort() {} };
+    setImmediate(() => { c.onconnect(); if (port === 4173) c.ondata(new TextEncoder().encode('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')); });
+    if (port !== 4173) conns.push(c);
+    return c;
+  };
+  const { api } = setup({ man: appManifest, tcp, options: { isolated: true } });
+  const links = [{ from: 'web', to: 'supabase', port: 54321, as: 'db.internal' }];
+  await api.setLinks(links);
+  const sb = api._get('supabase');
+  const answer = () => conns.at(-1).ondata(new TextEncoder().encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'));
+  await api.openPreview({ runtime: 'web', port: 4173 });
+  const sent = [];
+  let asked = api.previewRequest(sbReq, (m) => sent.push(m));
+  await settle();
+  await api.closePreview();
+  assert.equal(api._get('web').busy(), false);
+  assert.equal(sb.busy(), true);
+  assert.equal(await api.suspend('supabase'), false);
+  answer();
+  await asked;
+  assert.deepEqual(sent.map((m) => m.type), ['head', 'data', 'end']);
+  assert.equal(sb.busy(), false, 'let go once answered');
+
+  // The link itself taken away (a fleet's Stop): nothing holds the machine for it any more
+  asked = api.previewRequest(sbReq, () => {});
+  await settle();
+  assert.equal(sb.busy(), true);
+  await api.setLinks([]);
+  assert.equal(sb.busy(), false);
+  answer();
+  await asked;
 });

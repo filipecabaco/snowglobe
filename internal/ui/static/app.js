@@ -19,10 +19,37 @@ function span() {
 const $ = (id) => document.getElementById(id);
 const svgNS = "http://www.w3.org/2000/svg";
 
+// --- the session
+
+// The token snowglobe ui's link carries in its fragment, which no request sends. It is kept for
+// this origin, its port included: a cookie would go to every port of this host, and so to
+// whatever a guest serves on one.
+const TOKEN = "snowglobe-ui-token";
+const linked = /^#token=([0-9a-f]+)$/.exec(location.hash)?.[1];
+let token = linked || "";
+if (linked) history.replaceState(null, "", location.pathname);
+try {
+  if (linked) localStorage.setItem(TOKEN, linked);
+  else token = localStorage.getItem(TOKEN) || "";
+} catch {}
+// A new link pasted into this tab changes the fragment alone: load again, to take its token
+addEventListener("hashchange", () => { if (location.hash.startsWith("#token=")) location.reload(); });
+
+const NO_SESSION = "Open the link snowglobe ui printed: it carries this session's token.";
+
+async function authed(path, opts = {}) {
+  const res = await fetch("/api" + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } });
+  if (res.status === 401) banner(NO_SESSION);
+  return res;
+}
+
+// For what can't carry a header: a WebSocket, and a link that downloads
+const withToken = (path) => `/api${path}${path.includes("?") ? "&" : "?"}token=${token}`;
+
 // --- the API
 
 async function api(path, opts = {}) {
-  const res = await fetch("/api" + path, {
+  const res = await authed(path, {
     ...opts,
     headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
@@ -30,7 +57,7 @@ async function api(path, opts = {}) {
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || `${res.status} ${res.statusText}`), { status: res.status });
   return data;
 }
 
@@ -128,7 +155,7 @@ async function refresh() {
     banner(null);
   } catch (e) {
     state.reachable = false;
-    banner(`The daemon isn't answering (${e.message}). Start it with \`snowglobe daemon --detach\`.`);
+    banner(e.status === 401 ? NO_SESSION : `The daemon isn't answering (${e.message}). Start it with \`snowglobe daemon --detach\`.`);
   }
   render();
 }
@@ -154,7 +181,7 @@ async function followEvents() {
   for (;;) {
     try {
       const after = state.events.at(-1)?.seq || 0;
-      const res = await fetch(`/api/v1/events?after=${after}`);
+      const res = await authed(`/v1/events?after=${after}`);
       if (!res.ok) throw new Error(res.statusText);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -578,7 +605,7 @@ function renderBuilds() {
       el("span", { class: "state" }, `${buildState[b.status] || b.status}${took ? ` · ${Math.floor(took / 60)}:${String(took % 60).padStart(2, "0")}` : ""}${b.kernel === "none" ? " · no kernel" : ""}`),
       el("span", {},
         el("button", { class: "link", type: "button", onclick: () => showLog(b) }, "Log"),
-        b.artifact ? el("a", { class: "link", href: `/api/v1/builds/${encodeURIComponent(b.id)}/artifact`, download: `${b.name}.tar.zst`,
+        b.artifact ? el("a", { class: "link", href: withToken(`/v1/builds/${encodeURIComponent(b.id)}/artifact`), download: `${b.name}.tar.zst`,
           title: `sha256 ${b.artifact.sha256}` }, `Download (${size(b.artifact.bytes).join(" ")})`) : null,
         running ? el("button", { class: "link", type: "button", onclick: () => act(() => api(`/v1/builds/${b.id}`, { method: "DELETE" }), "Cancelled " + b.name) }, "Cancel") : null),
       b.status === "done" && state.templates.some((t) => t.name === b.template)
@@ -601,7 +628,7 @@ async function showLog(b) {
   pre.textContent = "";
   $("build-log").scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
-    const res = await fetch(`/api/v1/builds/${b.id}/log?follow=1`, { signal: logAbort.signal });
+    const res = await authed(`/v1/builds/${b.id}/log?follow=1`, { signal: logAbort.signal });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     for (;;) {
@@ -701,7 +728,7 @@ async function openTerminal(name) {
   t.loadAddon(fit);
   t.open($("terminal-screen"));
   fit.fit();
-  const ws = new WebSocket(`ws://${location.host}/api/v1/machines/${encodeURIComponent(name)}/attach?rows=${t.rows}&cols=${t.cols}`);
+  const ws = new WebSocket(`ws://${location.host}${withToken(`/v1/machines/${encodeURIComponent(name)}/attach?rows=${t.rows}&cols=${t.cols}`)}`);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { $("terminal-state").textContent = `live · ${t.cols}×${t.rows}`; document.body.classList.add("live"); t.focus(); };
   ws.onmessage = (e) => t.write(new Uint8Array(e.data));
@@ -769,7 +796,7 @@ store.actions = {
 };
 
 async function post(path, body) {
-  const res = await fetch("/api" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await authed(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   return res.ok ? data : { ...(data.result || {}), error: data.error || res.statusText };
 }

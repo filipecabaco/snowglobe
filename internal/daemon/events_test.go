@@ -152,3 +152,17 @@ func TestStatsCountAndMeasure(t *testing.T) {
 		t.Errorf("memory: %+v", st)
 	}
 }
+
+func TestEventsOfANewDaemonReachAListenerOfTheLastOne(t *testing.T) {
+	e := newEvents()
+	for range 3 {
+		e.publish(Event{Kind: "x"})
+	}
+	// It heard 100 events from the daemon before this one, whose count starts over
+	if past, _ := e.subscribe(100); len(past) != 3 {
+		t.Errorf("%d events", len(past))
+	}
+	if past, _ := e.subscribe(3); len(past) != 0 {
+		t.Errorf("%d events again", len(past))
+	}
+}

@@ -60,8 +60,9 @@ fn open_in(root: &Path, state: &[u8], memory: usize) -> Result<Image, String> {
     // Lowercase hex, as `{:x}` gave it with sha2 0.10: the names of images cached before still match
     let key: String = Sha256::digest(state).iter().map(|b| format!("{b:02x}")).collect();
     let (ram, rest) = (dir.join(format!("{key}.ram")), dir.join(format!("{key}.state")));
-    // The state goes in after its image: with it there, both are whole
-    if !rest.exists() {
+    // The state goes in after its image: with it there, both are whole, unless the image was
+    // removed since (a cache cleaned by hand, a prune that got no further)
+    if !rest.exists() || !ram.exists() {
         make(&dir, state, &ram, &rest)?;
     }
     let read = || -> Result<(File, Vec<u8>), String> {
@@ -295,6 +296,18 @@ mod tests {
         let image = open_in(&root, &state, MB16).unwrap();
         assert!(armless::vm::is_split_state(&image.state));
         assert_eq!(image.ram.load(3 * 4096, 1), 0x31);
+    }
+
+    #[test]
+    fn an_image_gone_without_its_state_is_made_again() {
+        let root = tmp("image-gone");
+        let state = snapshot(0x21);
+        open_in(&root, &state, MB16).unwrap();
+        let ram = std::fs::read_dir(root.join("ram")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().unwrap() == "ram").unwrap();
+        std::fs::remove_file(&ram).unwrap();
+        let image = open_in(&root, &state, MB16).unwrap();
+        assert_eq!(image.ram.load(3 * 4096, 1), 0x21);
+        assert_eq!(std::fs::read_dir(root.join("ram")).unwrap().count(), 2);
     }
 
     #[test]

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 )
@@ -98,6 +99,10 @@ func (e *JobError) Error() string { return e.Msg }
 // DefaultTimeout is a job's when its request gives none, in seconds.
 const DefaultTimeout = 300
 
+// jobSlack is how long past a job's own time its answer is waited for: to start it, kill it and
+// send what it left. (A variable so that tests needn't wait it out.)
+var jobSlack = 30 * time.Second
+
 // Job runs a job on the machine whose control socket is sock; name is what errors call it.
 func Job(sock, name string, req JobRequest) (*JobResult, error) {
 	return JobLimited(context.Background(), sock, name, req, 0)
@@ -106,6 +111,10 @@ func Job(sock, name string, req JobRequest) (*JobResult, error) {
 // JobLimited is Job, given up on (its connection closed) when ctx is done, keeping at most keep
 // bytes of the output and keep of out/'s files together (0: all of them): the rest is dropped as
 // it is read, never held, and OutputCut and OutCut say how much went.
+//
+// A machine runs its jobs in turn: this one may wait for others as long as its own timeout, and has
+// all of that from when it starts, which the machine announces (one from an earlier version
+// doesn't, and there the wait counts).
 func JobLimited(ctx context.Context, sock, name string, req JobRequest, keep int64) (*JobResult, error) {
 	if req.Timeout < 0 {
 		return nil, fmt.Errorf("timeout %v: 0 or more seconds", req.Timeout)
@@ -125,23 +134,38 @@ func JobLimited(ctx context.Context, sock, name string, req JobRequest, keep int
 	// The request as it is, and the mode: what the machine's control socket reads
 	data, err := json.Marshal(struct {
 		Mode string `json:"mode"`
+		// A line {"started":true} as the job's turn comes, before its answer
+		Announce bool `json:"announce"`
 		JobRequest
-	}{"job", req})
+	}{"job", true, req})
 	if err != nil {
 		return nil, err
 	}
 	if _, err := conn.Write(append(data, '\n')); err != nil {
 		return nil, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(time.Duration(req.Timeout+30) * time.Second))
+	wait := time.Duration(req.Timeout*float64(time.Second)) + jobSlack
+	_ = conn.SetReadDeadline(time.Now().Add(wait))
 	// 64 KiB: readClipped takes the line in pieces, so a bigger buffer only costs memory, once
 	// per job in flight (50 at once held 50 MiB of them)
-	line, cutOutput, cutOut, err := readClipped(bufio.NewReaderSize(conn, 64<<10), keep)
+	r := bufio.NewReaderSize(conn, 64<<10)
+	line, cutOutput, cutOut, err := readClipped(r, keep)
+	var turn struct {
+		Started bool `json:"started"`
+	}
+	// (Only a short line is one: a big answer isn't parsed twice)
+	if err == nil && len(line) < 256 && json.Unmarshal(line, &turn) == nil && turn.Started {
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
+		line, cutOutput, cutOut, err = readClipped(r, keep)
+	}
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("%s: the job was given up: %w", name, ctx.Err())
 	}
 	if errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s stopped while the job ran (its logs say why)", name)
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) && !turn.Started {
+		return nil, fmt.Errorf("%s: no answer in %s: the job is still waiting its turn behind the machine's others, or the machine is not answering", name, wait)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: no answer: %w", name, err)
@@ -253,6 +277,24 @@ func readClipped(r *bufio.Reader, keep int64) (line []byte, cutOutput, cutOut in
 	}
 }
 
+// maxAnswer bounds an answer ask reads: they are a few fields each.
+const maxAnswer = 1 << 20
+
+// readAnswer reads a line of at most maxAnswer bytes from r, which keeps what follows it.
+func readAnswer(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line)+len(chunk) > maxAnswer {
+			return nil, fmt.Errorf("a line longer than %d bytes", maxAnswer)
+		}
+		line = append(line, chunk...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
+}
+
 // ask sends one JSON line to sock and reads one back into v, within d.
 func ask(sock string, req any, v any, d time.Duration) (net.Conn, *bufio.Reader, error) {
 	conn, err := (&net.Dialer{}).DialContext(context.Background(), "unix", sock)
@@ -270,7 +312,7 @@ func ask(sock string, req any, v any, d time.Duration) (net.Conn, *bufio.Reader,
 		return nil, nil, err
 	}
 	r := bufio.NewReader(conn)
-	line, err := r.ReadBytes('\n')
+	line, err := readAnswer(r)
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("no answer: %w", err)

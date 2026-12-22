@@ -284,3 +284,17 @@ test('each feed entry is a step of the agent\'s conversation, titled by what it 
   assert.equal(t({ kind: 'list', path: '/root/app' }).title, 'Looked at the files in /root/app');
   assert.equal(t({ kind: 'note', text: 'Step 1' }).title, 'Step 1');
 });
+
+test('writeFilesCommand: a file written again keeps its mode', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { command, files } = B.writeFilesCommand({ files: [{ path: '/root/run.sh', content: 'new' }, { path: '/root/sub/a', content: 'a' }] });
+  fs.mkdirSync(path.join(dir, 'in'));
+  for (const [name, bytes] of Object.entries(files)) fs.writeFileSync(path.join(dir, 'in', name), bytes);
+  const script = path.join(dir, 'run.sh');
+  fs.writeFileSync(script, 'old', { mode: 0o755 });
+  execFileSync('sh', ['-c', command.replaceAll('/root/', `${dir}/`)], { env: { ...process.env, EXCLAVE_WORKSPACE: dir } });
+  assert.equal(fs.readFileSync(script, 'utf8'), 'new');
+  assert.equal(fs.statSync(script).mode & 0o777, 0o755);
+  assert.equal(fs.readFileSync(path.join(dir, 'sub/a'), 'utf8'), 'a');
+});

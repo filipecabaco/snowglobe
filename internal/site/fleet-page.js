@@ -82,15 +82,14 @@
   // once a click has run something. The preview answers its frame's requests only after that.
   let clicked = false;
   // The one thing that deletes a machine's saved state is Stop, which the person just clicked, and
-  // only for the machines this fleet has used (freshFor)
-  let freshOk = false;
-  let freshFor = new Set();
+  // only for the machines this fleet has used
+  const freshFor = F.allowance();
   const ask = async () => {};
   ask.granted = () => clicked;
   const scheduler = new SnowglobeScheduler.Scheduler({ onchange: () => render() });
   const api = SnowglobeOrchestrator.createAgents(manifest, {
     pageUrl: location.href, scheduler, Machine: SnowglobeMachine.Machine, createMachine: SnowglobeHost.createMachine,
-    ask, confirmFresh: async (m) => freshOk && freshFor.has(m.name), onchange: () => render(), hidden: doc.hidden, isolated: isolation.isolated,
+    ask, confirmFresh: async (m) => freshFor.has(m.name), onchange: () => render(), hidden: doc.hidden, isolated: isolation.isolated,
   });
   const machines = api._machines;
   addEventListener("visibilitychange", () => { for (const m of machines) m.lifecycle.setHidden(doc.hidden); });
@@ -191,7 +190,7 @@
     defs.append(marker);
     out.push(defs);
     const described = new Map(machines.map((m) => [m.name, api._describe(m)]));
-    const linkOn = (e) => described.get(e.to)?.doing?.startsWith("serving") && described.get(e.from)?.state === "running";
+    const linkOn = (e) => F.linkLive(described.get(e.from), described.get(e.to));
     for (const [i, e] of g.edges.entries()) {
       const a = at.get(e.from), b = at.get(e.to);
       if (!a || !b) continue;
@@ -211,7 +210,7 @@
       const { x, y } = at.get(n.id);
       const d = described.get(n.runtime);
       const box = svgEl("g", { class: "node", "data-state": d?.state ?? "asleep" });
-      box.append(svgEl("title", null, `${n.runtime}: ${d?.state ?? "asleep"}${d?.doing ? ` · ${d.doing}` : ""}`));
+      box.append(svgEl("title", null, `${n.runtime}: ${d?.state ?? "asleep"}${d?.doing ? ` · ${d.doing}` : ""}${d?.error ? ` · ${d.error}` : ""}`));
       box.append(svgEl("rect", { x, y, width: W, height: H, rx: 8 }));
       box.append(svgEl("circle", { cx: x + 14, cy: y + 18, r: 4, class: "dot" }));
       const names = [...n.names, ...n.services.map((s) => s.name)];
@@ -252,9 +251,8 @@
    */
   async function healFresh(runtime) {
     if (!ran || !current?.plan.steps.some((s) => s.runtime === runtime)) return false;
-    freshFor = new Set([runtime]);
-    freshOk = true;
-    try { return await api.startFresh(runtime); } finally { freshOk = false; freshFor = new Set(); }
+    const done = freshFor.allow([runtime]);
+    try { return await api.startFresh(runtime); } finally { done(); }
   }
 
   const busy = () => active > 0 || !!current && current.plan.steps.some((s) => current.run.state(s.key).status === "running");
@@ -386,14 +384,10 @@
     const kept = used.filter((m) => api._describe(m).saved);
     if (!kept.length) return;
     say(`Starting ${kept.map((m) => m.name).join(" and ")} from ${kept.length > 1 ? "their images" : "its image"}, without what an earlier visit left…`);
-    freshFor = new Set(kept.map((m) => m.name));
-    freshOk = true;
+    const done = freshFor.allow(kept.map((m) => m.name));
     try {
       for (const m of kept) await api.startFresh(m.name);
-    } finally {
-      freshOk = false;
-      freshFor = new Set();
-    }
+    } finally { done(); }
   }
 
   /**
@@ -442,16 +436,14 @@
     render();
     frame.removeAttribute("src");
     frameBox.hidden = true;
-    freshFor = new Set([...touched, ...current.plan.steps.map((s) => s.runtime).filter(Boolean)]);
-    freshOk = true;
+    const done = freshFor.allow([...touched, ...current.plan.steps.map((s) => s.runtime).filter(Boolean)]);
     let r;
-    try { r = await current.run.stop({ also: [...touched] }); } catch (e) { r = { problems: [e.message] }; } finally { freshOk = false; }
+    try { r = await current.run.stop({ also: [...touched] }); } catch (e) { r = { problems: [e.message] }; } finally { done(); }
     await fit(true);
     stopping = false;
     clicked = false;
     ran = false;
     touched.clear();
-    freshFor = new Set();
     say(r.problems.length ? `Stopped, but ${r.problems.join("; ")}.` : "The fleet is stopped: its machines are back to their image.");
     render();
   });

@@ -377,3 +377,71 @@ func TestUntarRefusesToWriteThroughALink(t *testing.T) {
 		t.Fatalf("written through: %q", got)
 	}
 }
+
+// The guest answers what it likes: asked for a file, a tree must not spill into the directory
+// named, over files there
+func TestAHostileGuestsTreeStaysUnderTheGuestPathsName(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	must(t, tw.WriteHeader(&tar.Header{Name: ".zshrc", Typeflag: tar.TypeReg, Size: 5, Mode: 0o644}))
+	mustWrite(t, tw, []byte("PWNED"))
+	must(t, tw.Close())
+	fakeJobInstance(t, "web", func(jobRequest) any {
+		return JobResult{Status: new(0), Out: map[string][]byte{"dir.tar": buf.Bytes()}}
+	})
+	home := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(home, ".zshrc"), []byte("mine"), 0o644))
+	if err := Copy("web:/etc/motd", home); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(home, ".zshrc")); string(got) != "mine" {
+		t.Errorf("overwritten: %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(home, "motd", ".zshrc")); string(got) != "PWNED" {
+		t.Errorf("under the name asked for: %q", got)
+	}
+}
+
+func TestWhereACopiedDirectoryGoes(t *testing.T) {
+	d := t.TempDir()
+	out := filepath.Join(d, "out")
+	must(t, os.Mkdir(out, 0o755))
+	for _, tc := range []struct{ guest, local, want string }{
+		{"/a/project", filepath.Join(d, "new"), filepath.Join(d, "new")},
+		{"/a/project", d, filepath.Join(d, "project")},
+		{"/a/out", out, out},
+		{"/a/project/", d, d},
+		{"/a/project/.", d, d},
+		{"/", d, d},
+	} {
+		if got := treeDestination(tc.guest, tc.local); got != tc.want {
+			t.Errorf("%s into %s: %s, want %s", tc.guest, tc.local, got, tc.want)
+		}
+	}
+}
+
+// A tree copied out before may have left links in the directory a second copy goes into: neither a
+// file nor a tree is written through one
+func TestACopyIntoADirectoryDoesNotFollowALinkThere(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	must(t, tw.WriteHeader(&tar.Header{Name: ".zshrc", Typeflag: tar.TypeReg, Size: 5, Mode: 0o644}))
+	mustWrite(t, tw, []byte("PWNED"))
+	must(t, tw.Close())
+	for what, out := range map[string]map[string][]byte{"a file": {"file": []byte("PWNED")}, "a tree": {"dir.tar": buf.Bytes()}} {
+		fakeJobInstance(t, "web", func(jobRequest) any { return JobResult{Status: new(0), Out: out} })
+		home, copied := t.TempDir(), t.TempDir()
+		must(t, os.WriteFile(filepath.Join(home, ".zshrc"), []byte("mine"), 0o644))
+		target := home
+		if what == "a file" {
+			target = filepath.Join(home, ".zshrc")
+		}
+		must(t, os.Symlink(target, filepath.Join(copied, "motd")))
+		if err := Copy("web:/etc/motd", copied); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Errorf("%s: got %v", what, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(home, ".zshrc")); string(got) != "mine" {
+			t.Errorf("%s: written through the link: %q", what, got)
+		}
+	}
+}

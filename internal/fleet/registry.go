@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +27,9 @@ type Registry struct {
 type Entry struct {
 	Name string `json:"name"`
 	File string `json:"file"`
+	// Its text was last written by a request from another host: applied, it is held to that
+	// host's policy, whoever applies it. A local write, or adding the file again, clears it.
+	Remote bool `json:"remote,omitempty"`
 }
 
 // NewRegistry keeps the fleets of the daemon whose directory is dir.
@@ -53,7 +57,7 @@ func (r *Registry) load() ([]Entry, error) {
 func (r *Registry) save(es []Entry) error {
 	sort.Slice(es, func(i, j int) bool { return es[i].Name < es[j].Name })
 	data, _ := json.MarshalIndent(es, "", "  ")
-	tmp := r.path() + ".tmp"
+	tmp := r.path() + ".tmp" // callers hold mu
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
@@ -62,16 +66,26 @@ func (r *Registry) save(es []Entry) error {
 
 // File is fleet name's file, if it was added.
 func (r *Registry) File(name string) (string, bool) {
+	e, ok := r.entry(name)
+	return e.File, ok
+}
+
+func (r *Registry) entry(name string) (Entry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// A registry that can't be read knows no file: what would then add one refuses (load's error)
 	es, _ := r.load()
 	for _, e := range es {
 		if e.Name == name {
-			return e.File, true
+			return e, true
 		}
 	}
-	return "", false
+	return Entry{}, false
+}
+
+// owned says whether file is one the daemon wrote, in its own directory.
+func (r *Registry) owned(file string) bool {
+	return strings.HasPrefix(file, filepath.Join(r.dir, "fleets")+string(filepath.Separator))
 }
 
 // Add adds the fleet file at path (a full path): its name is the fleet's.
@@ -101,22 +115,64 @@ func (r *Registry) Add(path string) (*Entry, error) {
 	return &e, r.save(append(es, e))
 }
 
+// adopt drops the remote mark of an added fleet: its owner added it again.
+func (r *Registry) adopt(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	es, err := r.load()
+	if err != nil {
+		return err
+	}
+	for i := range es {
+		if es[i].Name == name && es[i].Remote {
+			es[i].Remote = false
+			return r.save(es)
+		}
+	}
+	return nil
+}
+
 // Write checks text as fleet name's file and writes it: over its file if it was added, else as a
 // new one in the daemon's directory, which it adds. Its name must be name (or none).
 func (r *Registry) Write(name, text string) (*Entry, error) {
+	return r.write(name, text, false, false)
+}
+
+// write is Write for a request: remote marks the fleet as another host's, and create refuses one
+// that exists. The lock is held throughout, so of two writes of one name each is whole.
+func (r *Registry) write(name, text string, remote, create bool) (*Entry, error) {
 	if !nameRE.MatchString(name) {
 		return nil, fmt.Errorf("name %q: letters, digits, - and _", name)
 	}
-	path, ok := r.File(name)
-	if !ok {
-		path = filepath.Join(r.dir, "fleets", name, "snowglobe.toml")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	es, err := r.load()
+	if err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	i := slices.IndexFunc(es, func(e Entry) bool { return e.Name == name })
+	if i >= 0 && create {
+		return nil, fmt.Errorf("a fleet called %s exists: change its file instead", name)
+	}
+	path := filepath.Join(r.dir, "fleets", name, "snowglobe.toml")
+	if i >= 0 {
+		path = es[i].File
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G703: the registry's own file, or one in the directory of a name nameRE checked
 		return nil, err
 	}
 	// Checked where it goes (its relative paths are from there), then put in place
-	tmp := filepath.Join(filepath.Dir(path), ".snowglobe.toml.new")
-	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
+	out, err := os.CreateTemp(filepath.Dir(path), ".snowglobe-*.toml.new")
+	if err != nil {
+		return nil, err
+	}
+	tmp := out.Name()
+	_, err = out.WriteString(text)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp) //nolint:gosec // G703: the registry's own file, or one in the directory of a name nameRE checked
 		return nil, err
 	}
 	f, err := Load(tmp)
@@ -130,23 +186,21 @@ func (r *Registry) Write(name, text string) (*Entry, error) {
 		err = os.WriteFile(tmp, []byte(text), 0o600) //nolint:gosec // G703: tmp is in the fleet's own directory, whose name nameRE checked
 	}
 	if err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) //nolint:gosec // G703: the registry's own file, or one in the directory of a name nameRE checked
 		return nil, err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := os.Rename(tmp, path); err != nil { //nolint:gosec // G703: the registry's own file, or one in the directory of a name nameRE checked
 		return nil, err
 	}
-	if ok {
-		return &Entry{Name: name, File: path}, nil
+	e := Entry{Name: name, File: path, Remote: remote}
+	if i < 0 {
+		return &e, r.save(append(es, e))
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	es, err := r.load()
-	if err != nil {
-		return nil, err
+	if es[i] == e {
+		return &e, nil
 	}
-	e := Entry{Name: name, File: path}
-	return &e, r.save(append(es, e))
+	es[i] = e
+	return &e, r.save(es)
 }
 
 // Forget drops fleet name from the list (its file stays where it is, unless the daemon wrote it).
@@ -169,8 +223,9 @@ func (r *Registry) Forget(name string) error {
 }
 
 // Fleets is every fleet the daemon knows: added ones, and ones only their labels name, each with
-// what of it the daemon has and what its plan would do.
-func (r *Registry) Fleets(api API) ([]daemon.FleetInfo, error) {
+// what of it the daemon has and what its plan would do. mayBuild is what each may have built (its
+// File's mayBuild).
+func (r *Registry) Fleets(api API, mayBuild func(e Entry) func(dir string) error) ([]daemon.FleetInfo, error) {
 	r.mu.Lock()
 	es, err := r.load()
 	r.mu.Unlock()
@@ -188,10 +243,13 @@ func (r *Registry) Fleets(api API) ([]daemon.FleetInfo, error) {
 		info := daemon.FleetInfo{Name: e.Name, File: e.File, Objects: counts[e.Name], Owned: strings.HasPrefix(e.File, filepath.Join(r.dir, "fleets"))}
 		if f, err := Load(e.File); err != nil {
 			info.Error = err.Error()
-		} else if p, err := f.Plan(api); err != nil {
-			info.Error = err.Error()
 		} else {
-			info.Pending = len(p.Steps)
+			f.mayBuild = mayBuild(e)
+			if p, err := f.Plan(api); err != nil {
+				info.Error = err.Error()
+			} else {
+				info.Pending = len(p.Steps)
+			}
 		}
 		info.Instances, _ = Instances(api, e.Name)
 		out = append(out, info)
@@ -254,7 +312,7 @@ func labelled(api API) (map[string]int, error) {
 
 // readText is a fleet file's text (at most 1 MiB).
 func readText(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G703: an added fleet's file, which routes.go's reach checked
 	if err != nil {
 		return "", err
 	}

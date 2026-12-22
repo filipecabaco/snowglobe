@@ -238,7 +238,7 @@ func (f *File) PlanInstance(api API, inst string) (*Plan, error) {
 	if !nameRE.MatchString(inst) || len(inst) > 20 {
 		return nil, fmt.Errorf("instance %q: up to 20 letters, digits, - or _", inst)
 	}
-	want, err := f.objects()
+	want, err := f.objects(true)
 	if err != nil {
 		return nil, err
 	}

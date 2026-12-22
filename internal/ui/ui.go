@@ -2,10 +2,13 @@
 // machines, services, snapshots, builds and metrics in a browser, with a terminal on machines.
 //
 // It listens on 127.0.0.1 only and forwards /api/ to the daemon's API. Since any page the user
-// visits could send requests to it, every request must bear the session token (handed over once
-// in the URL `snowglobe ui` opens, then kept in an HttpOnly, SameSite=Strict cookie), name
-// localhost as its Host (so a DNS-rebound name is refused), and, for anything that changes state
-// or opens a WebSocket, come from this origin.
+// visits could send requests to it, every request of the API must bear the session token, and
+// every request name localhost as its Host (so a DNS-rebound name is refused) and, for anything
+// that changes state or opens a WebSocket, come from this origin. The token is in the fragment
+// of the URL `snowglobe ui` opens; the page keeps it in its origin's storage and sends it as a
+// header (or, for a WebSocket and a download's link, the query of a GET). It is never a cookie:
+// cookies go to every port of a host, and so to whatever a guest serves on one. The page's own
+// files hold nothing of the session, and need none.
 package ui
 
 import (
@@ -16,9 +19,6 @@ import (
 	"net/http"
 	"strings"
 )
-
-// cookie holds the session token.
-const cookie = "snowglobe_ui"
 
 // Server is the UI of one daemon.
 type Server struct {
@@ -38,7 +38,7 @@ func NewToken() string {
 // Handler serves the UI and, under /api/, the daemon's API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/", http.StripPrefix("/api", s.API))
+	mux.Handle("/api/", s.session(http.StripPrefix("/api", s.API)))
 	mux.Handle("/", assets())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -51,26 +51,33 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "snowglobe ui answers only on localhost", http.StatusForbidden)
 			return
 		}
-		// The link snowglobe ui opened: its token becomes the session's cookie
-		if t := r.URL.Query().Get("token"); t != "" && r.URL.Path == "/" {
-			if !s.valid(t) {
-				http.Error(w, "this link is not this session's: open the one snowglobe ui printed", http.StatusUnauthorized)
-				return
-			}
-			http.SetCookie(w, &http.Cookie{Name: cookie, Value: s.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // no Secure: the ui is plain http on localhost, where a Secure cookie would not come back
-			http.Redirect(w, r, "/", http.StatusSeeOther)
-			return
-		}
-		c, err := r.Cookie(cookie)
-		if err != nil || !s.valid(c.Value) {
-			http.Error(w, "open the link snowglobe ui printed (it carries this session's token)", http.StatusUnauthorized)
-			return
-		}
 		if (r.Method != http.MethodGet && r.Method != http.MethodHead || isWebSocket(r)) && !sameOrigin(r) {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
+	})
+}
+
+// session lets through what bears the token, and takes it off: it is the ui's, not the daemon's.
+func (s *Server) session(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		q := r.URL.Query()
+		if !ok && r.Method == http.MethodGet {
+			t = q.Get("token")
+		}
+		if !s.valid(t) {
+			http.Error(w, "open the link snowglobe ui printed (it carries this session's token)", http.StatusUnauthorized)
+			return
+		}
+		r = r.Clone(r.Context())
+		r.Header.Del("Authorization")
+		if q.Has("token") {
+			q.Del("token")
+			r.URL.RawQuery = q.Encode()
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -261,7 +262,7 @@ func fetchTarball(c *http.Client, source, dir string) (string, error) {
 		return "", fmt.Errorf("%s: %s", source, resp.Status)
 	}
 	fmt.Fprintf(os.Stderr, "downloading %s (%s)\n", source, size(resp.ContentLength))
-	v, err := unpackInto(resp.Body, source, dir)
+	v, err := unpackInto(&capped{r: resp.Body, left: maxFile, limit: maxFile, u: source}, source, dir)
 	if err != nil {
 		return "", err
 	}
@@ -283,6 +284,8 @@ func Extract(r io.Reader, name, dir string) error {
 }
 
 func extract(r io.Reader, name, dir string) error {
+	read := &counted{r: r}
+	r = read
 	// A URL's query (?v=2) isn't part of its file name
 	switch p := sourcePath(name); {
 	case strings.HasSuffix(p, ".gz") || strings.HasSuffix(p, ".tgz"):
@@ -301,14 +304,18 @@ func extract(r io.Reader, name, dir string) error {
 		r = zr
 	}
 
+	left := newUnpackBudget(read)
 	tr := tar.NewReader(r)
-	for {
+	for entries := 0; ; entries++ {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
+		}
+		if entries >= maxEntries {
+			return fmt.Errorf("%s: more than %d entries", name, maxEntries)
 		}
 		target := filepath.Join(dir, filepath.FromSlash(path.Clean("/"+h.Name)))
 		if !strings.HasPrefix(target, filepath.Clean(dir)+string(os.PathSeparator)) {
@@ -320,8 +327,8 @@ func extract(r io.Reader, name, dir string) error {
 				return err
 			}
 		case tar.TypeReg:
-			if err := writeFile(target, tr); err != nil {
-				return err
+			if err := writeFile(target, &budgeted{tr, left}); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
 			}
 		}
 	}
@@ -329,6 +336,59 @@ func extract(r io.Reader, name, dir string) error {
 		return fmt.Errorf("%s isn't a packed snowglobe site (no run.json)", name)
 	}
 	return nil
+}
+
+// What a tarball may unpack to. A site's files are mostly compressed already, so one that
+// unpacks to many times what was read of it is a bomb; and past maxSiteGB (GiB, or
+// SNOWGLOBE_MAX_SITE_GB) none is taken. Variables for the tests.
+var (
+	maxSiteGB        int64 = 64
+	maxExpansion     int64 = 50
+	expansionAllowed int64 = 1 << 30 // unpacked before the ratio counts
+	maxEntries             = 4 << 20
+)
+
+// counted is what has been read of r so far (zstd reads ahead in goroutines of its own).
+type counted struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+type unpackBudget struct {
+	read       *counted
+	out, limit int64
+}
+
+func newUnpackBudget(read *counted) *unpackBudget {
+	gb := maxSiteGB
+	if v, err := strconv.ParseInt(os.Getenv("SNOWGLOBE_MAX_SITE_GB"), 10, 64); err == nil && v > 0 {
+		gb = v
+	}
+	return &unpackBudget{read: read, limit: gb << 30}
+}
+
+// budgeted is a tarball's file, failing once the tarball has unpacked to more than it may.
+type budgeted struct {
+	r io.Reader
+	b *unpackBudget
+}
+
+func (r *budgeted) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	r.b.out += int64(n)
+	switch {
+	case r.b.out > r.b.limit:
+		return 0, fmt.Errorf("unpacks to more than %d GiB (SNOWGLOBE_MAX_SITE_GB raises it)", r.b.limit>>30)
+	case r.b.out > expansionAllowed && r.b.out/maxExpansion > r.b.read.n.Load():
+		return 0, fmt.Errorf("unpacks to more than %d times its size: refused as a decompression bomb", maxExpansion)
+	}
+	return n, err
 }
 
 // ---- a deployed site ----
@@ -526,8 +586,8 @@ var (
 	maxFile     int64 = 16 << 30
 )
 
-// errNotThere is an answer other than 200: for an optional file, one the build doesn't have
-// (S3 says 403 rather than 404, say).
+// errNotThere is a 404 or 410, or a 403 (what S3 says for a file it doesn't have): for an
+// optional file, one the build doesn't have. Any other answer is a failure, not an absence.
 var errNotThere = errors.New("not there")
 
 // open GETs u, its body read at most limit bytes.
@@ -542,7 +602,11 @@ func open(c *http.Client, u string, limit int64) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("%s: %s: %w", u, resp.Status, errNotThere)
+		switch resp.StatusCode {
+		case http.StatusNotFound, http.StatusForbidden, http.StatusGone:
+			return nil, fmt.Errorf("%s: %s: %w", u, resp.Status, errNotThere)
+		}
+		return nil, fmt.Errorf("%s: %s", u, resp.Status)
 	}
 	return struct {
 		io.Reader

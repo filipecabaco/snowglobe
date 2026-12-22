@@ -25,7 +25,6 @@ func runUI(args []string) error {
 	port := fs.Int("port", 7777, "")
 	noOpen := fs.Bool("no-open", false, "")
 	startDaemon := fs.Bool("start-daemon", false, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -48,7 +47,7 @@ func runUI(args []string) error {
 		}
 	}
 	s := &ui.Server{API: c.Proxy(), Token: ui.NewToken()}
-	url := fmt.Sprintf("http://%s/?token=%s", l.Addr(), s.Token)
+	url := fmt.Sprintf("http://%s/#token=%s", l.Addr(), s.Token)
 	fmt.Printf("snowglobe ui for the daemon at %s:\n  %s\n(only this link opens it; ctrl-c stops it)\n", c.Addr, url)
 	if !*noOpen {
 		openBrowser(url)

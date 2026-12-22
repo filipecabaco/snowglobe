@@ -101,6 +101,31 @@ type ChildStatus struct {
 type supervisors struct {
 	mu   sync.Mutex
 	runs map[string]*supRun
+	// Machines that ended and weren't started again, as their supervisor had restarted too often,
+	// by name: what restarts it starts them as they were
+	ended map[string]*Machine
+}
+
+// takeEnded is the machine called name that ended, if it is kept, no longer kept.
+func (r *supervisors) takeEnded(name string) *Machine {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.ended[name]
+	delete(r.ended, name)
+	return m
+}
+
+func (r *supervisors) keepEnded(m *Machine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ended[m.Name] = m
+}
+
+// forgetEnded drops machine name if it is kept to be started again, with its links.
+func (s *Server) forgetEnded(name string) {
+	if s.sup.takeEnded(name) != nil && !s.hasLocked(KindMachine, name) {
+		s.dropLinks(KindMachine, name)
+	}
 }
 
 // supRun is a supervisor's restarts: one at a time (restart), when they were, and whether it gave
@@ -112,7 +137,9 @@ type supRun struct {
 	degraded bool
 }
 
-func newSupervisors() *supervisors { return &supervisors{runs: map[string]*supRun{}} }
+func newSupervisors() *supervisors {
+	return &supervisors{runs: map[string]*supRun{}, ended: map[string]*Machine{}}
+}
 
 func (s *Server) supRun(name string) *supRun {
 	s.sup.mu.Lock()
@@ -250,9 +277,15 @@ func (s *Server) UpdateSupervisor(name string, req Supervisor) (*SupervisorStatu
 		s.mu.Unlock()
 		return nil, err
 	}
+	was := s.st.Supervisors[name].Children
 	s.st.Supervisors[name] = &sup
 	s.save()
 	s.mu.Unlock()
+	for _, c := range was {
+		if c.Kind == KindMachine && !slices.ContainsFunc(sup.Children, func(n Child) bool { return n.Kind == c.Kind && n.Name == c.Name }) {
+			s.forgetEnded(c.Name)
+		}
+	}
 	s.note("supervisor.changed", "supervisor "+name, "%s over %s, at most %d restarts in %s", sup.Strategy, childList(sup.Children), sup.MaxRestarts, time.Duration(sup.MaxSeconds))
 	return s.SupervisorStatus(name)
 }
@@ -260,13 +293,19 @@ func (s *Server) UpdateSupervisor(name string, req Supervisor) (*SupervisorStatu
 // RemoveSupervisor removes a supervisor; its children go on, unsupervised.
 func (s *Server) RemoveSupervisor(name string) error {
 	s.mu.Lock()
-	if _, ok := s.st.Supervisors[name]; !ok {
+	sup, ok := s.st.Supervisors[name]
+	if !ok {
 		s.mu.Unlock()
 		return errStatus(404, "no supervisor called %s", name)
 	}
 	delete(s.st.Supervisors, name)
 	s.save()
 	s.mu.Unlock()
+	for _, c := range sup.Children {
+		if c.Kind == KindMachine {
+			s.forgetEnded(c.Name)
+		}
+	}
 	s.sup.mu.Lock()
 	delete(s.sup.runs, name)
 	s.sup.mu.Unlock()
@@ -404,7 +443,7 @@ func (s *Server) ended(m Machine) bool {
 // childFailed takes in that a child failed, how (and what it found): its supervisor (if it has
 // one) restarts what its strategy says, in the background. replica is a service's replica that
 // failed, gone the machine that ended (to start it again as it was). It says whether the child is
-// to be restarted.
+// to be restarted, now or once its supervisor is.
 func (s *Server) childFailed(kind, name, how, detail, replica string, gone *Machine) bool {
 	s.mu.Lock()
 	sup := s.supervisorOfLocked(kind, name)
@@ -437,6 +476,10 @@ func (s *Server) childFailed(kind, name, how, detail, replica string, gone *Mach
 	run.mu.Unlock()
 	if degraded {
 		s.note("supervisor.child_failed", subject, "%s %s %s: not restarted (the supervisor is degraded)", kind, name, how)
+		if gone != nil {
+			s.sup.keepEnded(gone)
+			return true
+		}
 		return false
 	}
 	go s.supervise(supName, kind, name, how, detail, replica, gone)
@@ -491,6 +534,9 @@ func (s *Server) supervise(supName, kind, name, how, detail, replica string, gon
 			run.degraded = true
 		}
 		run.mu.Unlock()
+		if gone != nil {
+			s.sup.keepEnded(gone)
+		}
 		if parent != "" {
 			s.note("supervisor.escalated", subject, "%s %s %s, after %d restarts in %s: it fails, and supervisor %s decides", kind, name, how, cp.MaxRestarts, time.Duration(cp.MaxSeconds), parent)
 			s.childFailed(KindSupervisor, supName, failEscalated, "", "", nil)
@@ -597,7 +643,7 @@ func (s *Server) stopChild(c Child, replica string, gone *Machine) stopped {
 		}
 		m, err := s.takeDown(c.Name)
 		if err != nil {
-			return out
+			m = s.sup.takeEnded(c.Name)
 		}
 		out.m = m
 	case KindService:
@@ -740,10 +786,11 @@ func (s *Server) SetHealth(kind, name string, h *Health, labels map[string]strin
 		if len(labels) == 0 {
 			return
 		}
-		if *l == nil {
-			*l = map[string]string{}
-		}
-		maps.Copy((*l), labels)
+		// A map of its own: the one there may be being read, in a copy of what it is on
+		with := make(map[string]string, len(*l)+len(labels))
+		maps.Copy(with, *l)
+		maps.Copy(with, labels)
+		*l = with
 	}
 	switch kind {
 	case KindService:

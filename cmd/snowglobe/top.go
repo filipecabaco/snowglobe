@@ -23,7 +23,6 @@ func runEvents(args []string) error {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
 	after := fs.Int64("after", 0, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -54,7 +53,6 @@ func runTop(args []string) error {
 	fs := flag.NewFlagSet("top", flag.ContinueOnError)
 	once := fs.Bool("once", false, "")
 	every := fs.Duration("every", time.Second, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}

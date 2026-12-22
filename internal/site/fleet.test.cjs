@@ -1128,3 +1128,105 @@ test('run: start commands run in the machine before its service opens, once, and
   assert.match(r.error, /start command 2 of 2 exited 1/);
   assert.ok(!failing.log.some((l) => /^preview/.test(l)), 'the service is not opened');
 });
+
+test('run: a machine back at its image runs its start commands again, after a stop and after a heal', async () => {
+  const api = fakeApi();
+  api.startFresh = async () => true;
+  const run = F.createRun(api, F.plan(F.parse(started), runtimes), fast);
+  const starts = () => api.log.filter((l) => /http\.server/.test(l)).length;
+  assert.equal(await run.runAll(), true);
+  await run.stop();
+  assert.equal(await run.runAll(), true);
+  assert.equal(starts(), 2);
+
+  let ok = false;
+  const r = healthRun(svcHealth('cmd = "ok"').replace('site = "python"', 'site = "python"\nstart = ["serve &"]'), { checks: () => ({ exit: ok ? 0 : 1 }) });
+  assert.equal(await r.run.runAll(), true);
+  for (let i = 0; i < 9; i++) { r.later(1000); await r.run.tick(); if (r.api.log.includes('fresh python')) break; }
+  assert.deepEqual(r.api.log.filter((l) => !l.startsWith('check')).slice(-3).map((l) => l.replace(/ \(.*/, '')), ['fresh python', 'run python serve &', 'preview python:8000']);
+});
+
+test('run: a command\'s time starts once its machine is awake', async () => {
+  const api = fakeApi();
+  let t = 0;
+  const begin = api.runCommand;
+  api.runCommand = async (...a) => { t += 170000; return begin(...a); }; // a cold wake
+  api.cancelJob = async (id) => { api.log.push(`cancel ${id}`); };
+  const file = '[templates.a]\nsite = "python"\nstart = [{ cmd = "true", timeout = "10s" }]\n[machines.m]\ntemplate = "a"\n';
+  const run = F.createRun(api, F.plan(F.parse(file), runtimes), { ...fast, now: () => t });
+  const s = await run.runStep('machine/m');
+  assert.equal(s.status, 'done', s.error);
+  assert.ok(!api.log.some((l) => l.startsWith('cancel')));
+});
+
+test('page: starting machines fresh is allowed to each that asked until it is done', () => {
+  const a = F.allowance();
+  const heal = a.allow(['python']);
+  const stop = a.allow(['python', 'web']);
+  heal();
+  assert.ok(a.has('python') && a.has('web'), 'a heal ending leaves a Stop under way its own');
+  assert.ok(!a.has('supabase'));
+  stop();
+  assert.ok(!a.has('python'));
+});
+
+test('page: a link is drawn live while its machine serves and the one that reaches it is up', () => {
+  const to = { state: 'busy', doing: 'serving 1 link connection' };
+  assert.ok(F.linkLive({ state: 'awake' }, to) && F.linkLive({ state: 'busy' }, to));
+  assert.ok(!F.linkLive({ state: 'asleep' }, to) && !F.linkLive({ state: 'awake' }, { state: 'awake', doing: null }) && !F.linkLive(undefined, undefined));
+});
+
+test('run: a heal whose restart fails is tried again after its backoff, until it works or 5 were made', async () => {
+  for (const back of [3, Infinity]) {
+    let ok = true;
+    const r = healthRun(svcHealth('cmd = "ok"\nfailures = 1\ngrace = "0s"'), { checks: () => ({ exit: ok ? 0 : 1 }) });
+    let opens = 0;
+    const open = r.api.openPreview;
+    r.api.openPreview = async (...a) => { if (opens++ && opens <= back) throw new Error('no answer'); ok = true; return open(...a); };
+    await r.run.runAll();
+    ok = false;
+    r.later(1000); await r.run.tick();
+    assert.equal(r.run.state('service/s').status, 'failed');
+    assert.equal(r.run.health('service/s').state, 'unhealthy');
+    assert.match(r.run.health('service/s').last, /didn't start again: no answer/);
+    const fresh = () => r.api.log.filter((l) => l === 'fresh python').length;
+    await r.run.tick();
+    assert.equal(fresh(), 1, 'not before its backoff');
+    for (let i = 0; i < 400; i++) { r.later(1000); await r.run.tick(); }
+    if (back === 3) {
+      assert.equal(r.run.state('service/s').status, 'done');
+      assert.equal(r.run.health('service/s').state, 'healthy');
+      assert.equal(fresh(), 3);
+    } else {
+      assert.equal(fresh(), 5);
+      assert.equal(r.run.health('service/s').state, 'degraded');
+      // Run by hand, and it works: watched again
+      r.api.openPreview = open;
+      ok = true;
+      assert.equal(await r.run.runAll(), true);
+      r.later(1000); await r.run.tick();
+      assert.equal(r.run.health('service/s').state, 'healthy');
+    }
+  }
+});
+
+test('run: a supervisor\'s child that fails to start again is restarted by its rules, then given up on', async () => {
+  const file = (max) => `[templates.a]\nsite = "python"\n[machines.m]\ntemplate = "a"\n[supervisors.s]\nchildren = ["m"]\nmax_restarts = ${max}\nmax_seconds = "60s"\n`;
+  // The rules' own bound; and, with rules that never reach it, 5 more in a row
+  for (const [max, restarts, step] of [[2, 2, 1000], [2, 6, 40000]]) {
+    let state = 'awake';
+    const r = healthRun(file(max), { status: () => state });
+    await r.run.runAll();
+    const wake = r.api.wake;
+    r.api.wake = async () => { throw new Error('no memory'); };
+    state = 'failed'; await r.run.tick(); state = 'awake';
+    assert.equal(r.run.state('machine/m').status, 'failed');
+    for (let i = 0; i < 50; i++) { r.later(step); await r.run.tick(); }
+    assert.equal(r.api.log.filter((l) => l === 'fresh python').length, restarts);
+    assert.equal(r.run.health('machine/m').state, 'degraded');
+    r.api.wake = wake;
+    await r.run.restartSupervisor('s');
+    assert.equal(r.run.state('machine/m').status, 'done');
+    assert.equal(r.run.supervisor('s').state, 'running');
+  }
+});

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"net"
@@ -183,4 +184,23 @@ func TestAMachineWithNoLinkChannelStillGetsItsLinksAndTheDaemonSaysWhy(t *testin
 	if open {
 		t.Error("a channel for a machine that has none")
 	}
+}
+
+func TestALinkChannelsLineIsReadUpToALimit(t *testing.T) {
+	ours, theirs := unixPair(t)
+	defer func() { _ = theirs.Close() }()
+	s := &Server{linkers: map[string]*net.UnixConn{"m": ours}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.serveLinker("m", ours, bufio.NewReader(ours))
+	}()
+	// No newline: the channel goes, rather than the line being kept however long it gets
+	_ = theirs.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := theirs.Write(make([]byte, 8<<20))
+	if err == nil {
+		t.Error("8 MiB of one line were all read")
+	}
+	_ = theirs.Close()
+	<-done
 }

@@ -60,6 +60,9 @@ func TestMain(m *testing.M) {
 func fakeBuild() {
 	src, out := os.Args[2], flagOf("out")
 	fmt.Println("==> building", src, "with", flagOf("builder"))
+	if os.Getenv("SNOWGLOBE_PUBLIC_ONLY") != "" {
+		fmt.Println("public addresses only")
+	}
 	switch {
 	case strings.Contains(src, "fail"):
 		fmt.Println("error: no such image")
@@ -284,15 +287,23 @@ func fakeMachine(sock string) {
 			}
 			_ = c.Close()
 		case "links":
-			// Kept beside the socket, for the test to read
-			data, _ := json.Marshal(req["links"])
-			_ = os.WriteFile(sock+".links", data, 0o600)
-			n := 0
-			if l, ok := req["links"].([]any); ok {
-				n = len(l)
+			// Kept beside the socket, for the test to read. With SOCK.slowlinks, which it takes
+			// away, it takes these in late, what comes after them first
+			take := func() {
+				data, _ := json.Marshal(req["links"])
+				_ = os.WriteFile(sock+".links", data, 0o600)
+				n := 0
+				if l, ok := req["links"].([]any); ok {
+					n = len(l)
+				}
+				send(c, map[string]any{"links": n})
+				_ = c.Close()
 			}
-			send(c, map[string]any{"links": n})
-			_ = c.Close()
+			if os.Remove(sock+".slowlinks") == nil {
+				time.AfterFunc(500*time.Millisecond, take)
+			} else {
+				take()
+			}
 		case "linker":
 			// The daemon's link channel, kept for "dial". With SOCK.nolinker, a snowglobe-vm from
 			// before channels: an unknown request
@@ -681,7 +692,10 @@ func TestADaemonThatStopsStopsWhatItStarted(t *testing.T) {
 		t.Errorf("its sockets are left: %v", err)
 	}
 	// What it keeps says that nothing runs, and keeps the rest
-	st := loadState(filepath.Join(dir, "state.json"))
+	st, err := loadState(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(st.Machines) != 0 || len(st.Templates) != 1 || st.Templates["t1"].Pid != 0 || len(st.Services) != 1 {
 		t.Errorf("its state: %+v %+v", st.Machines, st.Templates)
 	}
@@ -952,11 +966,19 @@ func TestTheTCPAPINeedsTheToken(t *testing.T) {
 
 func TestOneDaemonPerDirectory(t *testing.T) {
 	dir := shortTemp(t)
+	t.Setenv("SNOWGLOBE_FAKE_VM", "serve")
 	d := startDaemon(t, dir, Options{})
 	defer d.stop(t)
-	s, _ := New(Options{Dir: dir})
-	if err := s.Serve(context.Background()); err == nil || !strings.Contains(err.Error(), "running already") {
+	tpl, err := d.c.AddTemplate(AddTemplate{Site: fakeSite(t), Name: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Refused before it stops what the first one runs, as left by an earlier daemon
+	if _, err := New(Options{Dir: dir, Logf: t.Logf}); err == nil || !strings.Contains(err.Error(), "running already") {
 		t.Errorf("a second daemon: %v", err)
+	}
+	if !alive(tpl.Pid) || !control.Alive(tpl.Server) {
+		t.Error("the second daemon stopped the first one's template server")
 	}
 }
 

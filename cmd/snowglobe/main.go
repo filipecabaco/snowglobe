@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -312,6 +313,10 @@ Build flags:
                   host's natively) at gpu.internal:7070. Needs no network
   --gpu-memory MB the GPU memory the guest's buffers may take (default: 4096 natively, 2048 in
                   the page): a model's weights live there
+  --fs-write-limit MB
+                  what the guest's writes to its files may keep in the page's memory: past it,
+                  they fail with "no space left on device" (default: 2048 with --kernel none, no
+                  limit with a kernel). Doesn't apply natively
   --tunnel [HOST:]PORT=URL
                   carry the guest's TCP to HOST:PORT (any name, if HOST is left out) over a
                   WebSocket to URL (ws:// or wss://), as binary messages: websockify, websocat
@@ -404,6 +409,16 @@ func run(args []string) int { //nolint:gocyclo // one case per subcommand: a fla
 		return 2
 	}
 
+	// Before anything a command does: help needs no daemon, site or instance
+	cmd := askedHelp(args)
+	if args[0] == "help" && len(args) > 1 {
+		cmd = strings.Join(args[1:], " ")
+	}
+	if text := synopsis(cmd); cmd != "" && text != "" {
+		fmt.Print(text)
+		return 0
+	}
+
 	var err error
 	switch args[0] {
 	case "build":
@@ -453,7 +468,11 @@ func run(args []string) int { //nolint:gocyclo // one case per subcommand: a fla
 			err = instance.Stop(args[1])
 		}
 	case "ps":
-		err = instance.List()
+		if len(args) > 1 {
+			err = usageError{errors.New("ps takes no arguments"), "ps"}
+		} else {
+			err = instance.List()
+		}
 	case "daemon":
 		err = runDaemon(args[1:])
 	case "provide":
@@ -532,12 +551,7 @@ func run(args []string) int { //nolint:gocyclo // one case per subcommand: a fla
 		return exit.Code
 	}
 	if err != nil {
-		if os.Getenv("NO_COLOR") != "" {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		} else {
-			fmt.Fprintf(os.Stderr, "\033[31merror:\033[0m %v\n", err)
-		}
-		return 1
+		return fail(err)
 	}
 	return 0
 }
@@ -556,6 +570,7 @@ func runBuild(args []string) error {
 	fs.StringVar(&o.Network, "network", "", "")
 	fs.StringVar(&o.GPU, "gpu", "", "")
 	fs.IntVar(&o.GPUMemory, "gpu-memory", 0, "")
+	fs.IntVar(&o.FSWriteLimit, "fs-write-limit", 0, "")
 	fs.Func("tunnel", "", func(v string) error { o.Tunnels = append(o.Tunnels, v); return nil })
 	fs.StringVar(&o.TunnelToken, "tunnel-token", "", "")
 	fs.BoolVar(&o.AllowPrivate, "allow-private", false, "")
@@ -571,29 +586,30 @@ func runBuild(args []string) error {
 	fs.StringVar(&o.JIT, "jit", "", "")
 	fs.StringVar(&o.Kernel, "kernel", "", "")
 	fs.StringVar(&o.SourceName, "source-name", "", "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	positional, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(positional) != 1 {
-		fs.Usage()
-		return errors.New("build takes exactly one source: a directory with a Dockerfile, or an image")
+		return usageError{errors.New("build takes exactly one source: a directory with a Dockerfile, or an image"), "build"}
 	}
 	o.Source = positional[0]
 
 	if err := build.Run(o, version); err != nil {
 		return err
 	}
-	fmt.Printf("\n\033[32m%s is ready to deploy.\033[0m Preview it with: snowglobe serve %s\n", o.Out, o.Out)
+	ready := o.Out + " is ready to deploy."
+	if colored(os.Stdout) {
+		ready = "\033[32m" + ready + "\033[0m"
+	}
+	fmt.Printf("\n%s Preview it with: snowglobe serve %s\n", ready, o.Out)
 	return nil
 }
 
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	port := fs.Int("port", 8000, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	positional, err := parse(fs, args)
 	if err != nil {
@@ -611,7 +627,6 @@ func runPWA(args []string) error {
 	o := pwa.Options{}
 	fs.StringVar(&o.Name, "name", "", "")
 	fs.StringVar(&o.ShortName, "short-name", "", "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	positional, err := parse(fs, args)
 	if err != nil {
@@ -631,7 +646,6 @@ func runPWA(args []string) error {
 func runPack(args []string) error {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	out := fs.String("o", "", "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	positional, err := parse(fs, args)
 	if err != nil {
@@ -657,7 +671,6 @@ func runBundle(args []string) error {
 	out := fs.String("o", "", "")
 	runtime := fs.String("runtime", os.Getenv("SNOWGLOBE_VM"), "")
 	target := fs.String("target", "linux", "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	positional, err := parse(fs, args)
 	if err != nil {
@@ -724,7 +737,6 @@ func runRun(args []string) error {
 	fs.StringVar(&o.LogDir, "log-dir", "", "")
 	fs.StringVar(&o.JIT, "jit", "", "")
 	fs.IntVar(&o.CPUs, "cpus", 0, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	positional, err := parse(fs, args)
 	if err != nil {
@@ -809,10 +821,12 @@ func parseDuration(v string) (time.Duration, error) {
 // parse lets flags come before or after positional arguments; the flag package alone stops at
 // the first positional one
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	// The flag set prints nothing itself: run says the error once, with the command's synopsis
+	fs.SetOutput(io.Discard)
 	var positional []string
 	for {
 		if err := fs.Parse(args); err != nil {
-			return nil, err
+			return nil, usageError{err, fs.Name()}
 		}
 		args = fs.Args()
 		if len(args) == 0 {
@@ -827,7 +841,6 @@ func runSh(args []string) error {
 	fs := flag.NewFlagSet("sh", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
 	timeout := fs.Float64("timeout", 300, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	positional, err := parse(fs, args)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "flag provided but not defined") {
@@ -851,7 +864,6 @@ func runMCP(args []string) error {
 	logDir := fs.String("log-dir", "", "")
 	onDaemon := fs.Bool("daemon", false, "")
 	cpus := fs.Int("cpus", 0, "")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	positional, err := parse(fs, args)
 	if err != nil {
 		return err

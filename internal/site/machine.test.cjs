@@ -1336,3 +1336,73 @@ test('with a kernel: no process is captured or passed', async () => {
   assert.equal(packed.process, undefined);
   assert.ok(!KernelArmless.last.calls.includes('process'));
 });
+
+test('the guest network may not ask for this page\'s own preview addresses, only a link\'s name may', async () => {
+  const { guestFetch } = require('./machine-core.js');
+  const here = 'https://x.example/snowglobe/agent/machine-worker.js';
+  const base = 'https://x.example/snowglobe/agent/';
+  const links = Object.assign(Object.create(null), { 'feed.internal': { runtime: 'python', port: 9000 } });
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => { seen.push(url); return { url: '' }; };
+  try {
+    for (const url of [`${base}preview/web/3000/`, `${base}x/../preview/web/3000/`, 'https://x.example/snowglobe/fleet/preview/web/3000/a']) {
+      await assert.rejects(guestFetch(url, undefined, links, base, here), /preview/, url);
+    }
+    await guestFetch('http://feed.internal/x', undefined, links, base, here);
+    await guestFetch('https://x.example/snowglobe/agent/runtimes.json', undefined, links, base, here);
+    await guestFetch('https://other.example/preview/web/3000/', undefined, links, base, here);
+  } finally { globalThis.fetch = real; }
+  assert.deepEqual(seen, [`${base}preview/python/9000/x`, `${base}runtimes.json`, 'https://other.example/preview/web/3000/']);
+});
+
+test('a link\'s socket counts what the page has not said was taken (armless holds the guest back by it)', async () => {
+  const { Core, linkSockets } = require('./machine-core.js');
+  const sent = [];
+  const core = new Core({ config: {}, Armless: class {}, agent: null, emit: (e, p) => sent.push(p) });
+  const WS = linkSockets(core, new Map([['wss://link.invalid/db/5432', { runtime: 'db', port: 5432 }]]), class {});
+  const s = new WS('wss://link.invalid/db/5432');
+  await core.linkIn(s.cid, 'connect');
+  s.send(new Uint8Array(1000));
+  s.send(new Uint8Array(24));
+  assert.equal(s.bufferedAmount, 1024);
+  await core.linkIn(s.cid, 'sent', 1000);
+  assert.equal(s.bufferedAmount, 24);
+});
+
+test('with no kernel the machine\'s written files are limited by default; with one, only by its config', async () => {
+  const { Core } = require('./machine-core.js');
+  const seen = [];
+  class A { constructor(o) { seen.push(o); this.ready = Promise.resolve(); } on() {} destroy() {} }
+  const user = { filesystem: {}, user_state: 'user.bin' };
+  for (const config of [user, { ...user, fs_write_limit_mb: 64 }, { ...user, fs_write_limit_mb: null }, { filesystem: {} }, { filesystem: {}, fs_write_limit_mb: 64 }]) {
+    await new Core({ config, Armless: A, agent: null, emit() {} }).boot('state');
+  }
+  assert.deepEqual(seen.map((o) => o.fs_write_limit_mb), [2048, 64, null, undefined, 64]);
+});
+
+test('a link\'s server that redirects: the guest is sent on by the link\'s name, never into another machine', async () => {
+  const { guestFetch } = require('./machine-core.js');
+  const base = 'https://x.example/snowglobe/agent/';
+  const here = `${base}machine-worker.js`;
+  const links = { 'feed.internal': { runtime: 'python', port: 9000 } };
+  const real = globalThis.fetch;
+  let end;
+  globalThis.fetch = async () => { const r = new Response('body'); Object.defineProperties(r, { url: { value: end }, redirected: { value: true, configurable: true } }); return r; };
+  const ask = (url, method) => guestFetch(url, { method }, links, base, here);
+  try {
+    end = `${base}preview/python/9000/login?next=%2F`;
+    // Armless hands a redirect's status and Location to the guest as they are
+    for (const url of ['http://feed.internal/', 'https://feed.internal/a?b=c']) {
+      const r = await ask(url, 'GET');
+      assert.deepEqual([r.status, r.headers.get('location')], [307, 'http://feed.internal/login?next=%2F'], url);
+    }
+    assert.equal(await (await ask('http://feed.internal/', 'POST')).text(), 'body', 'only a GET is told of a redirect');
+    // Back where it asked (a cookie set on the way, say): the answer, not a redirect to itself for ever
+    const same = await ask('http://feed.internal/login?next=%2F', 'GET');
+    assert.deepEqual([same.redirected, await same.text()], [false, 'body']);
+    for (end of [`${base}preview/web/4173/`, `${base}preview/python/90001/`]) await assert.rejects(ask('http://feed.internal/', 'GET'), /preview/, end);
+    end = 'https://other.example/';
+    assert.equal((await ask('http://feed.internal/', 'GET')).url, end);
+  } finally { globalThis.fetch = real; }
+});

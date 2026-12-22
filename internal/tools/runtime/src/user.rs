@@ -22,7 +22,8 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use armless::platform::NativePlatform;
@@ -269,6 +270,7 @@ struct Io {
     watchers: Vec<Watcher>,
     ended: Option<String>,
     /// Jobs asked for (`snowglobe sh`, cp, mcp's run_command), for the program's thread to start
+    /// (`queued`, in `drive`)
     jobs: Vec<Asked>,
     /// A save asked for (`snapshot save`): the machine and the process, to this path
     saves: Vec<(PathBuf, SaveReply)>,
@@ -280,6 +282,22 @@ struct Io {
 struct Asked {
     req: job::Request,
     answer: std::sync::mpsc::Sender<Result<job::Done, String>>,
+    /// When it started: one with a disk limit waits to run alone, and others for it
+    started: Arc<OnceLock<Instant>>,
+    /// When its turn came and its shell's files were first asked for, and its id: one directory
+    /// (whose files stay in the filesystem's tree, emptied), however often it is tried
+    tried: Option<(Instant, String)>,
+}
+
+/// What a job's shell was started with (`start_job`)
+struct Started {
+    pid: i64,
+    ws: String,
+    id: String,
+    before: job::Stamps,
+    disk: Option<job::DiskLimit<Arc<armless::Board>>>,
+    dir: job::JobDir<Arc<armless::Board>>,
+    beside: job::Beside,
 }
 
 /// A job running beside the program: a shell of its own (`Process::spawn`)
@@ -300,6 +318,14 @@ struct Running {
     limits: crate::limits::Limits,
     /// Stopped for printing more than its output limit
     output_over: bool,
+    /// What it printed was cut, whether or not that stopped it
+    truncated: bool,
+    /// It is over, and its answer waits for the contents of files of its out/ (until then)
+    ending: Option<(job::Done, Instant)>,
+    /// Its disk limit, lifted, and its own directory, emptied, when the job goes
+    disk: Option<job::DiskLimit<Arc<armless::Board>>>,
+    dir: Option<job::JobDir<Arc<armless::Board>>>,
+    _beside: job::Beside,
     /// Its memory and CPU time, watched (`Guard::from_now` for a machine's job)
     guard: crate::limits::Guard,
     /// Set when its client goes: stopped, as when the instance stops
@@ -310,6 +336,8 @@ struct Running {
 
 /// How long a job told to stop gets before it is killed
 const JOB_KILL_GRACE: Duration = Duration::from_secs(3);
+/// How long a job's shell may wait for its files (the site's, fetched as they are first read)
+const SHELL_WAIT: Duration = Duration::from_secs(30);
 
 /// The CPUs a site with no kernel runs on natively: --cpus, or as many as it was built on, as many
 /// as the host has at most (a page has one; the snapshot is of one, the others start empty).
@@ -679,15 +707,20 @@ pub fn listen(shared: Arc<Shared>, host: Arc<armless::native::NativeHost>, liste
 pub fn drive(vm: &mut Vm<NativePlatform>, p: &mut Process, shared: &Arc<Shared>) -> String {
     let board = vm.board.clone();
     let mut running: Vec<Running> = Vec::new();
+    let mut queued: VecDeque<Asked> = VecDeque::new();
     loop {
-        let (ended, pause) = stretch(vm, p, &board, shared, &mut running);
+        let (ended, pause) = stretch(vm, p, &board, shared, &mut running, &mut queued);
         if let Some(ended) = ended {
-            // The jobs still running end with it
+            // The jobs still running end with it, and those not started
+            let why = format!("the program stopped: {ended}");
             for j in running {
-                let _ = j.answer.send(Err(format!("the program stopped: {ended}")));
+                j.end_with(&why);
             }
             let mut io = shared.io.lock().unwrap();
             io.ended = Some(ended.clone());
+            for a in queued.into_iter().chain(io.jobs.drain(..)) {
+                let _ = a.answer.send(Err(why.clone()));
+            }
             for (_, answer) in io.saves.drain(..) {
                 let _ = answer.send(Err(format!("the program stopped: {ended}")));
             }
@@ -718,6 +751,7 @@ fn stretch(
     board: &Arc<armless::Board>,
     shared: &Arc<Shared>,
     running: &mut Vec<Running>,
+    queued: &mut VecDeque<Asked>,
 ) -> (Option<String>, Option<Pause>) {
     let smp = Smp::new(p);
     let (first, others) = vm.cpus.split_at_mut(1);
@@ -748,35 +782,8 @@ fn stretch(
                 if !pending.is_empty() {
                     p.input(&pending);
                 }
-                for a in asked {
-                    if job::stopping() {
-                        let _ = a.answer.send(Err("the instance is stopping".into()));
-                        continue;
-                    }
-                    match start_job(&mut p, board, &a.req) {
-                        Ok(Some((pid, ws, id, before))) => running.push(Running {
-                            id,
-                            cancelled: false,
-                            pid,
-                            ws,
-                            guard: if a.req.instance { crate::limits::Guard::from_now(&a.req.limits) } else { crate::limits::Guard::new(&a.req.limits) },
-                            cancel: a.req.cancel.clone(),
-                            before,
-                            begun: Instant::now(),
-                            deadline: Instant::now() + a.req.timeout,
-                            output: Vec::new(),
-                            stopping: None,
-                            answer: a.answer,
-                            limits: a.req.limits.clone(),
-                            output_over: false,
-                        }),
-                        // Its shell's files on their way: asked again next time
-                        Ok(None) => shared.io.lock().unwrap().jobs.push(a),
-                        Err(e) => {
-                            let _ = a.answer.send(Err(e));
-                        },
-                    }
-                }
+                queued.extend(asked);
+                start_jobs(&mut p, board, running, queued);
                 running.retain_mut(|j| !follow_job(&mut p, board, j));
             }
             smp.poke();
@@ -812,7 +819,9 @@ fn stretch(
                     // for the first time, as the first command after a restore does many times)
                     // come from the site's directory in about a millisecond: look again that soon,
                     // not in 50; a job running is looked at every 10
-                    let most = Duration::from_millis(if blobs { 1 } else if running.is_empty() { 50 } else { 10 });
+                    // (Nothing running and a job waiting: its shell's files are on their way)
+                    let soon = blobs || running.is_empty() && !queued.is_empty();
+                    let most = Duration::from_millis(if soon { 1 } else if running.is_empty() { 50 } else { 10 });
                     let wait = wake.map_or(most, |w| w.saturating_duration_since(Instant::now())).min(most);
                     if io.input.is_empty() && io.resize.is_none() && io.jobs.is_empty() && io.saves.is_empty() && io.restarts.is_empty() {
                         let _ = shared.changed.wait_timeout(io, wait);
@@ -833,7 +842,7 @@ fn stretch(
 fn restart(vm: &mut Vm<NativePlatform>, p: &mut Process, shared: &Arc<Shared>, running: &mut Vec<Running>) -> Result<(), String> {
     let (site, ready) = shared.app.clone().ok_or("restart_app: this machine doesn't know its site")?;
     for j in running.drain(..) {
-        let _ = j.answer.send(Err("the app was restarted".into()));
+        j.end_with("the app was restarted");
     }
     let (fresh, printed) = fresh(vm, &site, ready.as_deref())?;
     *p = fresh;
@@ -851,11 +860,72 @@ fn restart(vm: &mut Vm<NativePlatform>, p: &mut Process, shared: &Arc<Shared>, r
     Ok(())
 }
 
+/// Starts the jobs waiting, in the order asked for. One with a disk limit runs alone, since the
+/// limit is the whole filesystem's: it waits for those running to end, and those after it for it.
+fn start_jobs(p: &mut Process, board: &Arc<armless::Board>, running: &mut Vec<Running>, queued: &mut VecDeque<Asked>) {
+    let mut held = VecDeque::new();
+    for mut a in queued.drain(..) {
+        if job::stopping() {
+            let _ = a.answer.send(Err("the instance is stopping".into()));
+            continue;
+        }
+        if a.req.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = a.answer.send(Ok(job::Done { cancelled: true, ..Default::default() }));
+            continue;
+        }
+        let limited = a.req.limits.disk_mb.is_some();
+        let alone = limited || running.iter().any(|j| j.limits.disk_mb.is_some());
+        if !held.is_empty() || (alone && !running.is_empty()) {
+            held.push_back(a);
+            continue;
+        }
+        let (since, id) = a.tried.get_or_insert_with(|| (Instant::now(), job::token()));
+        match start_job(p, board, &a.req, id.clone()) {
+            Ok(Some(s)) => {
+                let _ = a.started.set(Instant::now());
+                if let Some(started) = &a.req.started {
+                    started();
+                }
+                running.push(Running {
+                    id: s.id,
+                    cancelled: false,
+                    pid: s.pid,
+                    ws: s.ws,
+                    guard: if a.req.instance { crate::limits::Guard::from_now(&a.req.limits) } else { crate::limits::Guard::new(&a.req.limits) },
+                    cancel: a.req.cancel.clone(),
+                    before: s.before,
+                    begun: Instant::now(),
+                    deadline: Instant::now() + a.req.timeout,
+                    output: Vec::new(),
+                    stopping: None,
+                    answer: a.answer,
+                    limits: a.req.limits.clone(),
+                    output_over: false,
+                    truncated: false,
+                    ending: None,
+                    disk: s.disk,
+                    dir: Some(s.dir),
+                    _beside: s.beside,
+                })
+            },
+            // Its shell's files on their way: asked again next time, for so long
+            Ok(None) if since.elapsed() < SHELL_WAIT => held.push_back(a),
+            Ok(None) => {
+                let _ = a.answer.send(Err("the job's shell: its files didn't arrive".into()));
+            },
+            Err(e) => {
+                let _ = a.answer.send(Err(e));
+            },
+        }
+    }
+    *queued = held;
+}
+
 /// A job as a process of its own beside the program (`Process::spawn`), a shell running the job's
 /// script as a machine with a kernel runs it on its serial shell (`job::scripts`): its files in
-/// /sgjob/<id>, the image's environment, its workspace or the home directory. Its pid and
-/// workspace, or None while the shell's files are on their way.
-fn start_job(p: &mut Process, board: &armless::Board, req: &job::Request) -> Result<Option<(i64, String, String, job::Stamps)>, String> {
+/// /sgjob/`id`, the image's environment, its workspace or the home directory. None while the
+/// shell's files are on their way.
+fn start_job(p: &mut Process, board: &Arc<armless::Board>, req: &job::Request, id: String) -> Result<Option<Started>, String> {
     if req.limits.in_guest() {
         return Err(crate::limits::NO_KERNEL.into());
     }
@@ -863,13 +933,13 @@ fn start_job(p: &mut Process, board: &armless::Board, req: &job::Request) -> Res
     if given > req.limits.copy_bytes() {
         return Err(format!("the job's files are {} MB, more than its copy limit ({} MB)", given >> 20, req.limits.copy_mb));
     }
-    let id = job::token();
     let ws = format!("/sgjob/{id}");
     let (_, cmd) = job::scripts_limited(&id, &ws, &req.env, &req.command, req.home, &crate::limits::Limits::default(), req.workdir.as_deref())?;
     // With a workdir, its files go there (no kernel caches what it has seen: written from here,
     // the program sees them at once) and its in/ and out/ are there
     let wd = req.workdir.as_deref().map_or(ws.clone(), |w| w.trim_end_matches('/').to_string());
     let before = if req.workdir.is_some() { job::guest_stamps(board, &format!("{wd}/out")) } else { job::Stamps::new() };
+    let dir = job::JobDir(board.clone(), ws.clone());
     for (rel, data, mode) in &req.files {
         // However it is spelled (`/out/x`, `./out/x`), nothing goes in the job's own directories
         let first = rel.split('/').find(|c| !c.is_empty() && *c != ".");
@@ -882,9 +952,7 @@ fn start_job(p: &mut Process, board: &armless::Board, req: &job::Request) -> Res
     board.fs_mkdir(&format!("{wd}/out"))?;
     board.fs_write_file(&format!("{ws}/.sg/cmd"), cmd.as_bytes(), 0o755)?;
     // The disk limit counts what the job writes, from here (lifted when it ends)
-    if let Some(mb) = req.limits.disk_mb {
-        board.set_fs_write_limit(Some(mb << 20));
-    }
+    let disk = req.limits.disk_mb.and_then(|mb| job::DiskLimit::set(board.clone(), mb));
     let argv = ["/bin/sh".to_string(), format!("{ws}/.sg/cmd")];
     let env = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string(), "HOME=/root".to_string()];
     match p.spawn(&argv, &env, &wd, None) {
@@ -903,8 +971,7 @@ fn start_job(p: &mut Process, board: &armless::Board, req: &job::Request) -> Res
                     "labels": job::labels_json(&req.labels),
                 }),
             );
-            job::begun_beside();
-            Ok(Some((pid, wd, id, before)))
+            Ok(Some(Started { pid, ws: wd, id, before, disk, dir, beside: job::Beside::new() }))
         },
         Err(ExecError::Need(_)) => Ok(None),
         Err(e) => Err(format!("the job's shell: {e}")),
@@ -914,6 +981,9 @@ fn start_job(p: &mut Process, board: &armless::Board, req: &job::Request) -> Res
 /// What a running job printed, its time kept, and its end: true once it has ended and been
 /// answered (its out/ files taken back, as a machine with a kernel's job's are).
 fn follow_job(p: &mut Process, board: &armless::Board, j: &mut Running) -> bool {
+    if j.ending.is_some() {
+        return finish_job(board, j);
+    }
     let Some(r) = p.spawn_poll(j.pid) else {
         let _ = j.answer.send(Err("the job is gone".into()));
         return true;
@@ -927,14 +997,15 @@ fn follow_job(p: &mut Process, board: &armless::Board, j: &mut Running) -> bool 
     j.output.extend(r.stderr);
     let now = Instant::now();
     // Past its output limit: stopped as one out of time is, what it printed cut there
-    if let Some(max) = j.limits.output {
-        if j.output.len() as u64 > max {
-            j.output.truncate(max as usize);
-            if !j.output_over && j.stopping.is_none() && r.exit.is_none() {
-                p.spawn_kill(j.pid, 15);
-                j.stopping = Some(now);
-                j.output_over = true;
-            }
+    // (With no limit of its own, no more is kept than what is ever taken back)
+    let max = j.limits.output.unwrap_or(job::OUTPUT_CAP);
+    if j.output.len() as u64 > max {
+        j.output.truncate(max as usize);
+        j.truncated = true;
+        if j.limits.output.is_some() && !j.output_over && j.stopping.is_none() && r.exit.is_none() {
+            p.spawn_kill(j.pid, 15);
+            j.stopping = Some(now);
+            j.output_over = true;
         }
     }
     // Past this process's memory or CPU time: ended at once (this process ends with it)
@@ -948,12 +1019,12 @@ fn follow_job(p: &mut Process, board: &armless::Board, j: &mut Running) -> bool 
             killed: true,
             oom: a == crate::limits::Abort::Rss,
             cpu_time_exceeded: a == crate::limits::Abort::CpuTime,
-            output_truncated: j.output_over,
+            output_truncated: j.truncated,
             ..Default::default()
         };
         crate::log::event("job_end", json!({ "job": j.id, "killed": true, "oom": done.oom, "cpu_time_exceeded": done.cpu_time_exceeded }));
+        (j.disk, j.dir) = (None, None);
         let _ = j.answer.send(Ok(done));
-        job::ended_beside();
         return true;
     }
     // The instance stopping (its max runtime, a stop file, snowglobe stop): the job is stopped
@@ -978,43 +1049,16 @@ fn follow_job(p: &mut Process, board: &armless::Board, j: &mut Running) -> bool 
                 ms: j.begun.elapsed().as_millis() as u64,
                 ..Default::default()
             };
+            done.output_truncated = j.truncated;
             if stopping.is_some() {
                 done.timed_out = !j.cancelled && !j.output_over;
                 done.cancelled = j.cancelled;
                 done.killed = true;
-                done.output_truncated = j.output_over;
             } else {
                 done.status = Some(status);
             }
-            // What it wrote to out/, however it ended, up to the copy limit
-            let (out, cut) = job::read_guest_tree_since(board, &format!("{}/out", j.ws), j.limits.copy_bytes(), &j.before).unwrap_or_default();
-            done.out = out;
-            done.out_truncated = cut;
-            done.disk_full = board.fs_write_budget().is_some_and(|b| b.hit);
-            if j.limits.disk_mb.is_some() {
-                board.set_fs_write_limit(None);
-            }
-            let shown = &done.output[..done.output.len().min(64 << 10)];
-            crate::log::event(
-                "job_end",
-                json!({
-                    "job": j.id,
-                    "status": done.status,
-                    "timed_out": done.timed_out,
-                    "cancelled": done.cancelled,
-                    "killed": done.killed,
-                    "output_truncated": done.output_truncated,
-                    "disk_full": done.disk_full,
-                    "out_truncated": done.out_truncated,
-                    "ms": done.ms,
-                    "output": String::from_utf8_lossy(shown),
-                    "output_bytes": done.output.len(),
-                    "out_files": done.out.len(),
-                }),
-            );
-            let _ = j.answer.send(Ok(done));
-            job::ended_beside();
-            true
+            j.ending = Some((done, now + job::BLOB_WAIT));
+            finish_job(board, j)
         },
         // Out of time: what it started is told to stop, then killed
         (None, None) if now >= j.deadline => {
@@ -1030,13 +1074,62 @@ fn follow_job(p: &mut Process, board: &armless::Board, j: &mut Running) -> bool 
     }
 }
 
+/// A job that is over takes what it wrote to out/, however it ended, up to the copy limit, and
+/// is answered: true once it is. Not yet (false) while contents of files there are on their way.
+fn finish_job(board: &armless::Board, j: &mut Running) -> bool {
+    let Some((_, until)) = j.ending else { return false };
+    let tree = job::read_guest_tree_since(board, &format!("{}/out", j.ws), j.limits.copy_bytes(), &j.before);
+    if !tree.wanted.is_empty() && Instant::now() < until {
+        board.want_blobs(&tree.wanted);
+        return false;
+    }
+    let Some((mut done, _)) = j.ending.take() else { return false };
+    done.out = tree.files;
+    done.out_truncated = tree.cut;
+    done.disk_full = board.fs_write_budget().is_some_and(|b| b.hit);
+    (j.disk, j.dir) = (None, None);
+    let shown = &done.output[..done.output.len().min(64 << 10)];
+    crate::log::event(
+        "job_end",
+        json!({
+            "job": j.id,
+            "status": done.status,
+            "timed_out": done.timed_out,
+            "cancelled": done.cancelled,
+            "killed": done.killed,
+            "output_truncated": done.output_truncated,
+            "disk_full": done.disk_full,
+            "out_truncated": done.out_truncated,
+            "ms": done.ms,
+            "output": String::from_utf8_lossy(shown),
+            "output_bytes": done.output.len(),
+            "out_files": done.out.len(),
+        }),
+    );
+    let _ = j.answer.send(Ok(done));
+    true
+}
+
+impl Running {
+    /// Ended from outside (the program stopped or was restarted): what was over already has its
+    /// result, the rest the reason.
+    fn end_with(mut self, why: &str) {
+        (self.disk, self.dir) = (None, None);
+        let answer = match self.ending.take() {
+            Some((done, _)) => Ok(done),
+            None => Err(why.to_string()),
+        };
+        let _ = self.answer.send(answer);
+    }
+}
+
 /// One console client: an exec types its command and a newline, and is answered with what the
 /// program printed until it waits for input again; a job runs in a shell of its own beside the
 /// program (`start_job`); an attach streams the terminal both ways.
 /// A job for the program's thread to run (`drive`): where its answer comes.
 pub fn ask_job(shared: &Arc<Shared>, req: job::Request) -> std::sync::mpsc::Receiver<Result<job::Done, String>> {
     let (tx, rx) = std::sync::mpsc::channel();
-    shared.io.lock().unwrap().jobs.push(Asked { req, answer: tx });
+    shared.io.lock().unwrap().jobs.push(Asked { req, answer: tx, started: Default::default(), tried: None });
     shared.changed.notify_all();
     rx
 }
@@ -1152,18 +1245,24 @@ fn serve(shared: &Arc<Shared>, host: &Arc<armless::native::NativeHost>, stream: 
                 // A machine's job: killed past its limits (the machine goes on), and when its
                 // client goes
                 req.instance = true;
+                req.started = job::announce(&request, &writer);
                 job::watch_cancel(&writer, req.cancel.clone());
                 let wait = req.timeout + JOB_KILL_GRACE + Duration::from_secs(30);
                 let (tx, rx) = std::sync::mpsc::channel();
+                let started = Arc::new(OnceLock::new());
                 {
                     let mut io = shared.io.lock().unwrap();
-                    io.jobs.push(Asked { req, answer: tx });
+                    io.jobs.push(Asked { req, answer: tx, started: started.clone(), tried: None });
                     shared.changed.notify_all();
                 }
-                match rx.recv_timeout(wait) {
-                    Ok(Ok(done)) => job::to_json(&done),
-                    Ok(Err(e)) => json!({ "error": e }),
-                    Err(_) => json!({ "error": "the job did not end" }),
+                // Its time to end is counted from its start: it may wait its turn
+                loop {
+                    match rx.recv_timeout(Duration::from_millis(200)) {
+                        Ok(Ok(done)) => break job::to_json(&done),
+                        Ok(Err(e)) => break json!({ "error": e }),
+                        Err(RecvTimeoutError::Timeout) if started.get().is_none_or(|at| at.elapsed() < wait) => {},
+                        Err(_) => break json!({ "error": "the job did not end" }),
+                    }
                 }
             },
         };
@@ -1265,7 +1364,7 @@ mod tests {
     /// A static aarch64 Linux program: it writes its hostname (uname's nodename, 65 bytes), sleeps
     /// 1000 s (nanosleep) and exits 0.
     fn sleeper() -> Vec<u8> {
-        let code: [u32; 19] = [
+        elf(&[
             0xD10803FF, // sub sp, sp, #0x200
             0x910003E0, // mov x0, sp
             0xD2801408, // mov x8, #160 (uname)
@@ -1285,7 +1384,11 @@ mod tests {
             0xD2800000, // mov x0, #0
             0xD2800BC8, // mov x8, #94 (exit_group)
             0xD4000001, // svc #0
-        ];
+        ])
+    }
+
+    /// A static aarch64 Linux executable of `code` alone.
+    fn elf(code: &[u32]) -> Vec<u8> {
         let (base, headers) = (0x40_0000u64, 64 + 56);
         let size = (headers + code.len() * 4) as u64;
         let mut elf = Vec::new();
@@ -1309,6 +1412,195 @@ mod tests {
             elf.extend_from_slice(&i.to_le_bytes());
         }
         elf
+    }
+
+    /// As `sleeper`, without the sleep: writes 65 bytes and exits 0.
+    fn writer() -> Vec<u8> {
+        elf(&[
+            0xD10803FF, 0x910003E0, 0xD2801408, 0xD4000001, // uname into the stack
+            0xD2800020, 0x910107E1, 0xD2800822, 0xD2800808, 0xD4000001, // write its nodename
+            0xD2800000, 0xD2800BC8, 0xD4000001, // exit_group(0)
+        ])
+    }
+
+    /// Jobs beside a program asleep, their shell (/bin/sh) `shell`, followed as `drive` does.
+    struct Jobs {
+        vm: Vm<NativePlatform>,
+        p: Process,
+        running: Vec<Running>,
+        queued: VecDeque<Asked>,
+    }
+
+    type Answer = std::sync::mpsc::Receiver<Result<job::Done, String>>;
+
+    impl Jobs {
+        fn new(name: &str, shell: &[u8]) -> Jobs {
+            let (_, site) = testing::site(name, &[("system/filesystem.json", EMPTY_FS)]);
+            let spec = Spec { memory_mb: 64, cpus: 1, network: "none".into(), gpu: false, free_page_reporting: false };
+            let (mut vm, _clock) = machine::new_vm_jit(&spec, &site, false).unwrap();
+            vm.board.fs_write_file("/sleeper", &sleeper(), 0o755).unwrap();
+            vm.board.fs_write_file("/bin/sh", shell, 0o755).unwrap();
+            let opts = ExecOptions { std: StdStreams::Terminal, hostname: Some("jobs".into()) };
+            let p = Process::exec_with(&mut vm.cpus[0], vm.board.clone(), &["/sleeper".to_string()], &[], "/", &opts).unwrap();
+            Jobs { vm, p, running: Vec::new(), queued: VecDeque::new() }
+        }
+
+        fn ask(&mut self, timeout: Duration, limits: crate::limits::Limits) -> (Answer, Arc<std::sync::atomic::AtomicBool>) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let req = job::Request { command: "x".into(), timeout, limits, ..Default::default() };
+            let cancel = req.cancel.clone();
+            self.queued.push_back(Asked { req, answer: tx, started: Default::default(), tried: None });
+            (rx, cancel)
+        }
+
+        fn run_until(&mut self, mut done: impl FnMut(&[Running], &armless::Board) -> bool) {
+            let board = self.vm.board.clone();
+            let smp = Smp::new(&mut self.p);
+            let begun = Instant::now();
+            loop {
+                {
+                    let mut p = smp.lock();
+                    start_jobs(&mut p, &board, &mut self.running, &mut self.queued);
+                    self.running.retain_mut(|j| !follow_job(&mut p, &board, j));
+                }
+                if done(&self.running, &board) {
+                    return;
+                }
+                assert!(begun.elapsed() < Duration::from_secs(20), "{} running, {} waiting", self.running.len(), self.queued.len());
+                smp.poke();
+                if let Status::Idle(_) = smp.run(0, &mut self.vm.cpus[0], Duration::from_millis(5)) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
+    fn disk(mb: u64) -> crate::limits::Limits {
+        crate::limits::Limits { disk_mb: Some(mb), ..Default::default() }
+    }
+
+    fn budget(board: &armless::Board) -> Option<u64> {
+        board.fs_write_budget().map(|b| b.limit >> 20)
+    }
+
+    #[test]
+    fn a_job_with_a_disk_limit_runs_alone() {
+        let mut jobs = Jobs::new("user-disk-alone", &sleeper());
+        let short = Duration::from_millis(300);
+        let answers = [
+            jobs.ask(short, Default::default()).0,
+            jobs.ask(short, disk(1)).0,
+            jobs.ask(short, disk(2)).0,
+            jobs.ask(short, Default::default()).0,
+        ];
+        // Each in the order asked: how many run beside it, and the limit set then
+        let mut seen: Vec<(String, usize, Option<u64>)> = Vec::new();
+        jobs.run_until(|running, board| {
+            for j in running {
+                if !seen.iter().any(|s| s.0 == j.id) {
+                    seen.push((j.id.clone(), running.len(), budget(board)));
+                }
+            }
+            running.is_empty() && seen.len() == 4
+        });
+        let seen: Vec<_> = seen.into_iter().map(|(_, beside, limit)| (beside, limit)).collect();
+        assert_eq!(seen, [(1, None), (1, Some(1)), (1, Some(2)), (1, None)]);
+        assert_eq!(budget(&jobs.vm.board), None);
+        for a in answers {
+            assert!(a.try_recv().unwrap().unwrap().timed_out);
+        }
+    }
+
+    #[test]
+    fn a_job_waiting_for_its_shell_has_one_directory() {
+        let mut jobs = Jobs::new("user-shell-coming", &sleeper());
+        // A shell whose contents nothing brings
+        let fs = br#"{"fsroot":[["bin",0,0,16877,0,0,[["sh",100,0,33261,0,0,"0123456789.bin.zst"]]]],"version":3,"size":100}"#;
+        let (_, site) = testing::site("user-shell-coming-site", &[("system/filesystem.json", fs)]);
+        let spec = Spec { memory_mb: 64, cpus: 1, network: "none".into(), gpu: false, free_page_reporting: false };
+        let (vm, _clock) = machine::new_vm_jit(&spec, &site, false).unwrap();
+        vm.board.fs_write_file("/sleeper", &sleeper(), 0o755).unwrap();
+        jobs.vm = vm;
+        let opts = ExecOptions { std: StdStreams::Terminal, hostname: Some("jobs".into()) };
+        jobs.p = Process::exec_with(&mut jobs.vm.cpus[0], jobs.vm.board.clone(), &["/sleeper".to_string()], &[], "/", &opts).unwrap();
+        let (_answer, _) = jobs.ask(Duration::from_secs(1), Default::default());
+        let board = jobs.vm.board.clone();
+        for _ in 0..5 {
+            start_jobs(&mut jobs.p, &board, &mut jobs.running, &mut jobs.queued);
+        }
+        assert_eq!((jobs.running.len(), jobs.queued.len()), (0, 1), "still waiting for its shell");
+        let dirs = board
+            .with_fs(|f| f.lookup_path("/sgjob").and_then(|d| f.list(d).ok()).map(|l| l.iter().filter(|e| e.0 != b"." && e.0 != b"..").count()));
+        assert_eq!(dirs.unwrap(), Some(1));
+    }
+
+    #[test]
+    fn a_job_waiting_for_its_turn_whose_client_goes_never_starts() {
+        let mut jobs = Jobs::new("user-queued-cancel", &sleeper());
+        let (first, _) = jobs.ask(Duration::from_millis(500), Default::default());
+        let (second, cancel) = jobs.ask(Duration::from_secs(30), disk(1));
+        jobs.run_until(|running, _| running.len() == 1);
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut answered = None;
+        jobs.run_until(|running, _| {
+            answered = answered.take().or_else(|| second.try_recv().ok());
+            running.is_empty()
+        });
+        assert!(answered.unwrap().unwrap().cancelled);
+        assert!(first.try_recv().unwrap().unwrap().timed_out);
+    }
+
+    #[test]
+    fn a_job_waiting_for_its_turn_says_when_it_comes() {
+        let mut jobs = Jobs::new("user-queued-turn", &sleeper());
+        let (_first, first_gone) = jobs.ask(Duration::from_secs(30), Default::default());
+        let (_second, second_gone) = jobs.ask(Duration::from_secs(30), disk(1));
+        let (tx, turn) = std::sync::mpsc::channel();
+        jobs.queued[1].req.started = Some(Box::new(move || tx.send(()).unwrap()));
+        jobs.run_until(|running, _| running.len() == 1);
+        assert!(turn.try_recv().is_err(), "said before its turn");
+        first_gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut said = false;
+        jobs.run_until(|_, _| {
+            said = said || turn.try_recv().is_ok();
+            said
+        });
+        second_gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        jobs.run_until(|running, _| running.is_empty());
+        assert!(turn.try_recv().is_err(), "said once");
+    }
+
+    #[test]
+    fn a_job_ended_by_a_restart_lifts_its_disk_limit_and_empties_its_directory() {
+        let mut jobs = Jobs::new("user-restart-job", &sleeper());
+        let (answer, _) = jobs.ask(Duration::from_secs(30), disk(1));
+        jobs.run_until(|running, _| running.len() == 1);
+        let j = jobs.running.pop().unwrap();
+        let cmd = format!("/sgjob/{}/.sg/cmd", j.id);
+        assert!(!job::read_guest(&jobs.vm.board, &cmd, None).0.is_empty());
+        assert_eq!(budget(&jobs.vm.board), Some(1));
+        assert_eq!(job::BESIDE_HERE.get(), 1);
+        j.end_with("the app was restarted");
+        // wait_idle no longer waits for it
+        assert_eq!(job::BESIDE_HERE.get(), 0);
+        assert_eq!(answer.try_recv().unwrap().err().unwrap(), "the app was restarted");
+        assert_eq!(budget(&jobs.vm.board), None);
+        assert_eq!(job::read_guest(&jobs.vm.board, &cmd, None).0, b"");
+    }
+
+    #[test]
+    fn output_cut_at_its_limit_is_said_to_be_however_the_job_ends() {
+        let mut jobs = Jobs::new("user-truncated", &writer());
+        let limits = crate::limits::Limits { output: Some(3), ..Default::default() };
+        let (answer, _) = jobs.ask(Duration::from_secs(30), limits);
+        let mut answered = None;
+        jobs.run_until(|_, _| {
+            answered = answered.take().or_else(|| answer.try_recv().ok());
+            answered.is_some()
+        });
+        let done = answered.unwrap().unwrap();
+        assert_eq!(done.output.len(), 3);
+        assert!(done.output_truncated);
     }
 
     /// The program on CPU 0 until it ends or for `most`: how it is then, and what it printed.
