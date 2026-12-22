@@ -5,6 +5,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const src = fs.readFileSync(require.resolve('./preview-hook.js'), 'utf8');
 
+// Every browser has it; Node only from 23
+const CloseEvent = globalThis.CloseEvent ?? class extends Event {
+  constructor(type, { code = 0, reason = '', wasClean = false, ...init } = {}) {
+    super(type, init);
+    Object.assign(this, { code, reason, wasClean });
+  }
+};
+
 const tick = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 /** Two linked ports, as a MessageChannel's: what one posts reaches the other's onmessage, later. */
