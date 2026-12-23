@@ -65,6 +65,7 @@ jobs:
   tools:
     needs: ci
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -106,7 +107,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE-${{ matrix.arch }}"
+          # GHCR ends some pushes with "unknown blob". Pushed again, the layers it has are kept (a
+          # rerun of the job builds others, and starts over)
+          for wait in 5 15 30 60 0; do
+            docker push "$IMAGE-${{ matrix.arch }}" && exit 0
+            echo "::warning::the push failed; again in ${wait}s"
+            sleep "$wait"
+          done
+          exit 1
 
   tools-manifest:
     needs: tools
