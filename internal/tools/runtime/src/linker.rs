@@ -328,8 +328,10 @@ mod tests {
         send(&daemon, &format!("{{\"id\":{id}}}\n"), None);
         let e = waiting.join().unwrap().unwrap_err();
         assert!(e.to_string().contains("without a connection"), "{e}");
-        // Noise on the channel (an unknown id, a line that isn't JSON) is passed over
-        send(&daemon, "{\"id\":999999}\n", None);
+        // Noise on the channel (an unknown id, a line that isn't JSON) is passed over. The unknown
+        // id has an error, as any answer without a connection does: one with neither would take
+        // the next answer's connection when a read takes both
+        send(&daemon, "{\"id\":999999,\"error\":\"nobody asked\"}\n", None);
         send(&daemon, "not json\n", None);
         let waiting = std::thread::spawn(move || open(linker, &link("unix:///l.sock")).unwrap().unwrap());
         let (id, _) = asked(&mut from);
