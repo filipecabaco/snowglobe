@@ -124,6 +124,8 @@ pub fn snapshot(args: &Args, system: &Path, spec: &Spec, ready: Option<&str>, ar
     let mut transcript = Vec::new();
     let mut exercise_reads = Vec::new();
     let exercises = args.all("exercise");
+    // What the exercises run, for a restore to compile at once: a restored machine has no compiled code
+    vm.cpus[0].jit.flush_all();
     if !exercises.is_empty() {
         let smp = Smp::new(&mut p);
         for command in &exercises {
@@ -136,7 +138,9 @@ pub fn snapshot(args: &Args, system: &Path, spec: &Spec, ready: Option<&str>, ar
     // Booting's reads are the restore's: the process holds open what it opened as it started
     crate::snapshot::write_json(&system.join("reads.json"), &crate::snapshot::reads_json(Vec::new(), boot_reads, &exercise_reads))?;
     crate::snapshot::write_json(&system.join("transcript.json"), &json!(transcript))?;
-    std::fs::write(system.join("jit-profile.bin"), armless::jit::profile::write(&[])).map_err(|e| format!("jit-profile.bin: {e}"))?;
+    let profile = vm.cpus[0].jit_profile();
+    std::fs::write(system.join("jit-profile.bin"), armless::jit::profile::write(&profile)).map_err(|e| format!("jit-profile.bin: {e}"))?;
+    eprintln!("JIT profile: {} pages", profile.len());
     Ok(0)
 }
 
