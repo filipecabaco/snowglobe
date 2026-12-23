@@ -329,6 +329,7 @@ func TestBuildFilesCarryTheAssetVersion(t *testing.T) {
 	for _, url := range []string{
 		`versioned("armless/armless.wasm")`, `versioned("armless/armless-smp.wasm")`,
 		`versioned("system/filesystem.json")`, `initial_state: versioned("system/state.bin.zst")`,
+		`jit_profile: versioned("system/jit-profile.bin")`,
 		`versioned("system/warm.pack")`, `versioned("system/tls.json")`, `fetch(versioned("system/console.bin"))`,
 		`host.boot(sessions.initialState ?? versioned("system/state.bin.zst"), "raw", sessions.processState ?? null, sessions.processSavedAt ?? null)`,
 	} {
