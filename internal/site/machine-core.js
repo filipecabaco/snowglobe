@@ -32,6 +32,7 @@
     if (o.user_state) r.user_state = at(o.user_state);
     if (o.network) r.network = { ...o.network, tls: at(o.network.tls) };
     if (o.warm) r.warm = at(o.warm);
+    if (o.jit_profile) r.jit_profile = at(o.jit_profile);
     return r;
   }
 

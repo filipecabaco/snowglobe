@@ -405,6 +405,8 @@ var siteFiles = []struct {
 	{"system/filesystem.json", false},
 	{"system/state.bin.zst", false},
 	{"system/console.bin", true},
+	// The code the build saw the app run, which a run compiles at once
+	{"system/jit-profile.bin", true},
 	// The site's CA: with a network, the guest's HTTPS ends in the machine with it
 	{"system/tls.json", true},
 	// A site with no kernel: its program's process
