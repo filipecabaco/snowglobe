@@ -306,6 +306,8 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - `--extender FILE|URL` (repeatable) / `snowglobe.extender` (JSON array of paths in the image): what earlier
   runs of the image's programs compiled (`snowglobe learn`), so the JIT compiles them whole at once. Only for
   the same build of a program; a hint, never a different result.
+- `--machine JSON` / `snowglobe.machine`: armless's options for the speed of the page's machine, e.g.
+  `{"jit_threshold":8192}`. The defaults suit nearly every site; it doesn't apply natively.
 - `--network fetch` / `snowglobe.network`: give the guest a network (default `none`).
 - `--gpu on` / `snowglobe.gpu`: let the guest run WebGPU compute on the visitor's GPU (natively, the
   host's) through `gpu.internal:7070` (default `off`; experimental). Without `--network fetch` the

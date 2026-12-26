@@ -70,6 +70,8 @@ type Page struct {
 	// JIT: the machine compiles hot guest code to WebAssembly (armless's jit); false keeps the
 	// interpreter, slower and smaller
 	JIT bool
+	// Machine: armless's options for the speed of the machine, other than its defaults; nil: none
+	Machine *MachineOptions
 	// Extenders: the machine loads system/extenders.bin, what earlier runs of its programs compiled
 	Extenders bool
 	// User: the site has no kernel (snowglobe build --kernel none): its program runs on its own in

@@ -1424,7 +1424,7 @@ test('a machine with no kernel starts with its program\'s process, and one with 
   const man = {
     ...manifest,
     runtimes: [
-      { ...manifest.runtimes[0], name: 'bun', base: '../bun/', user_state: 'system/user.bin', user_saved_at: 1795006448903, extenders: true },
+      { ...manifest.runtimes[0], name: 'bun', base: '../bun/', user_state: 'system/user.bin', user_saved_at: 1795006448903, extenders: true, machine: { jit_threshold: 8192 } },
       { ...manifest.runtimes[0], name: 'sh', base: '../sh/' },
     ],
   };
@@ -1436,6 +1436,8 @@ test('a machine with no kernel starts with its program\'s process, and one with 
   assert.ok(!('user_state' in host('sh').config));
   assert.deepEqual(host('bun').config.extenders, ['system/extenders.bin']);
   assert.ok(!('extenders' in host('sh').config));
+  assert.equal(host('bun').config.jit_threshold, 8192);
+  assert.ok(!('jit_threshold' in host('sh').config));
 });
 
 test('a fleet health check never wakes a machine, waits for no job, and isn\'t use', async () => {

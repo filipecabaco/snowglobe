@@ -178,6 +178,26 @@ func TestResolveFSWriteLimit(t *testing.T) {
 	}
 }
 
+func TestResolveMachineOptions(t *testing.T) {
+	labels := map[string]string{"snowglobe.machine": `{"jit_threshold":8192}`}
+	s, err := Resolve(Options{}, image(labels, "sh"))
+	if err != nil || s.Machine == nil || *s.Machine.JITThreshold != 8192 || Page(s, "v").Machine != s.Machine {
+		t.Fatalf("label: %+v, %v", s, err)
+	}
+	if info := runInfo(t, s); !strings.Contains(info, `"jit_threshold": 8192`) {
+		t.Errorf("run.json: %s", info)
+	}
+	if s, err = Resolve(Options{Machine: `{"jit_threshold":512}`}, image(labels, "sh")); err != nil || *s.Machine.JITThreshold != 512 {
+		t.Errorf("the flag overrides the label: %+v, %v", s, err)
+	}
+	if s, err = Resolve(Options{}, image(nil, "sh")); err != nil || s.Machine != nil || strings.Contains(runInfo(t, s), "machine") {
+		t.Errorf("armless's defaults unless asked: %+v, %v", s, err)
+	}
+	if _, err := Resolve(Options{Machine: `{"cpus":4}`}, image(nil, "sh")); err == nil {
+		t.Error("only options of a machine's speed")
+	}
+}
+
 // runInfo is the run.json a build with settings s writes.
 func runInfo(t *testing.T, s *Settings) string {
 	t.Helper()

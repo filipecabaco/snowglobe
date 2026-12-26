@@ -123,6 +123,8 @@ type Runtime struct {
 	CPUs     int    `json:"cpus"` // more than one: the page must be cross-origin isolated (its sw.js)
 	Network  string `json:"network"`
 	JIT      bool   `json:"jit"` // false: the machine keeps the interpreter
+	// armless's options for the speed of the machine, other than its defaults
+	Machine *MachineOptions `json:"machine,omitempty"`
 	// system/extenders.bin: what earlier runs of its programs compiled
 	Extenders bool `json:"extenders,omitempty"`
 	// The snapshot was saved with free page reporting: the machine needs the same device
@@ -234,6 +236,8 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 				Watch     string   `json:"watch"`
 				ExposedTo []string `json:"exposed_to"`
 			} `json:"agent"`
+			// Missing: armless's defaults
+			Machine *MachineOptions `json:"machine"`
 		}
 		if err := json.Unmarshal(data, &run); err != nil {
 			return nil, fmt.Errorf("%s: %w", dir, err)
@@ -298,7 +302,7 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 			UserState: userState, UserSavedAtMs: run.SavedAtMs,
 			Name: name, Title: run.Title, Purpose: run.Agent.Purpose, Sample: run.Agent.Sample, Watch: run.Agent.Watch,
 			Base: "../" + e.Name() + "/", BaseURL: string(m[1]), BuildID: buildID, MemoryMB: run.MemoryMB, CPUs: run.CPUs, Network: run.Network, JIT: run.JIT == nil || *run.JIT,
-			FreePageReporting: run.FreePages, FSWriteLimitMB: run.FSLimit, Extenders: run.Extenders, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
+			FreePageReporting: run.FreePages, FSWriteLimitMB: run.FSLimit, Extenders: run.Extenders, Machine: run.Machine, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
 		})
 	}
 	if len(all) == 0 {

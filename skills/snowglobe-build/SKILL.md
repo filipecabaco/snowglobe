@@ -23,6 +23,7 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 | `--exercise CMD` (repeat) | `snowglobe.exercise` (JSON array) | Commands typed after the snapshot; files they read are preloaded. |
 | `--warm REGEX` | `snowglobe.warm` | Extra guest paths to preload. |
 | `--extender FILE\|URL` (repeat) | `snowglobe.extender` (JSON array of image paths) | What earlier runs of the same programs compiled (`snowglobe learn`): faster, same results. |
+| `--machine JSON` | `snowglobe.machine` | armless's options for the speed of the page's machine, e.g. `{"jit_threshold":8192}`. Leave it out unless measured: the defaults suit nearly every site. |
 | `--title TEXT` | `snowglobe.title` | Page title. |
 | `--memory MB` | `snowglobe.memory` | Guest RAM, default 512. |
 | `--cpus N` | `snowglobe.cpus` | 1 to 8, default 1. |

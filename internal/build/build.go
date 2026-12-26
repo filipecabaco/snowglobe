@@ -110,6 +110,9 @@ type Options struct {
 	// Extenders are files or URLs of what earlier runs of the image's programs taught the JIT
 	// (snowglobe learn), for runs of the site. Empty: the label snowglobe.extender
 	Extenders []string
+	// Machine is armless's options for the speed of a page's machine, a JSON object
+	// (site.MachineOptions). Empty: the label snowglobe.machine, else armless's defaults
+	Machine string
 	// SourceName is what the site calls its source (the page's default title, run.json's source):
 	// the source itself unless given, as a daemon names a context it was sent rather than where
 	// it keeps it
@@ -128,6 +131,7 @@ type Settings struct {
 	JIT bool
 	// Extenders: what runs start from knowing of the image's code
 	Extenders   []extender
+	Machine     *site.MachineOptions
 	Command     string
 	Ready       string
 	Memory      int
@@ -449,7 +453,7 @@ func packsBoot(o Options, s *Settings) bool {
 // Page is the page a build with these settings renders.
 func Page(s *Settings, version string) site.Page {
 	return site.Page{
-		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit, CPUs: s.CPUs, JIT: s.JIT, Extenders: len(s.Extenders) > 0, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
+		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit, CPUs: s.CPUs, JIT: s.JIT, Machine: s.Machine, Extenders: len(s.Extenders) > 0, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
 		Tunnels: s.Tunnels, TunnelToken: s.TunnelToken, ConsoleCols: tools.ConsoleCols, ConsoleRows: tools.ConsoleRows,
 		Agent: s.Agent, AgentExposedTo: s.AgentExposedTo, Version: version,
 	}
@@ -486,6 +490,8 @@ type RunInfo struct {
 	BuiltAt       time.Time       `json:"built_at"`
 	// FSWriteLimitMB is what the guest's writes to its files may keep in the page (0: its default)
 	FSWriteLimitMB int `json:"fs_write_limit_mb,omitempty"`
+	// Machine is armless's options for the speed of a page's machine, other than its defaults
+	Machine *site.MachineOptions `json:"machine,omitempty"`
 	// SavedAtMs is when the snapshot was saved, in ms since the epoch: a site with no kernel's
 	// program is restored with its clocks gone on by the time since (0: not recorded)
 	SavedAtMs     int64  `json:"saved_at_ms,omitempty"`
@@ -523,6 +529,7 @@ func writeRunInfo(out string, o Options, s *Settings, fs *rootfs.Result, packFil
 		MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit,
 		JIT:       s.JIT,
 		Extenders: len(s.Extenders) > 0,
+		Machine:   s.Machine,
 		Kernel:    map[bool]string{true: "none"}[s.Kernel == "none"],
 		// The snapshot was saved with the device (tools.SnapshotArgs): every restore needs it too
 		FreePages: s.Kernel != "none",
@@ -666,6 +673,9 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 		return nil, err
 	}
 	s.Extenders = extenders
+	if s.Machine, err = site.ParseMachineOptions(first(o.Machine, label("machine"))); err != nil {
+		return nil, err
+	}
 
 	// Networking is opt-in: "fetch" turns the guest's HTTP requests into the browser's fetch()
 	s.Network = first(o.Network, label("network"), "none")

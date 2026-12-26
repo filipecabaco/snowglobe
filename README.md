@@ -75,7 +75,7 @@ in `site/cards.json` names it.
 ## Development checks
 
 Run `go test ./...`, `node --test internal/site/sessions.test.cjs internal/site/agent.test.cjs` and `node --test
-bench/lib.test.mjs bench/server.test.mjs` (Node 22+; no npm packages needed), or `mise run test`.
+bench/lib.test.mjs bench/server.test.mjs bench/tune.test.mjs` (Node 22+; no npm packages needed), or `mise run test`.
 `snowglobe-vm` has its own tests: `cargo test` in `internal/tools/runtime` (the job launcher's run
 on a pty and killed with ctrl-c on Linux only; CI runs them under dash and BusyBox ash). The
 end-to-end suite drives the CLI against a built site, natively and in Docker (jobs, kills,
@@ -120,6 +120,13 @@ node bench/run.mjs dist/python     # --reps 3 by default; bench-results/python.j
 Its options (repetitions, scenarios, the link's speed) are listed at the top of `bench/run.mjs`.
 `node bench/report.mjs bench-results --baseline FILE` compares results with an earlier run's
 (`node bench/report.mjs DIR --combine FILE` makes one).
+
+`node bench/tune.mjs dist/python` looks for armless options (`jit_threshold` and the others of
+`--machine`) that the site's `exercise` commands run faster with than with the defaults. It tries each
+between two visits with the defaults, tries what looked faster again, and prints what is left as a
+label for the Dockerfile. It takes 20 minutes to an hour on a computer doing little else, and armless's
+defaults are hard to beat: 4% on a Python site, nothing on the Supabase one. `--only jit_threshold`
+tries less. What wins in Chromium goes for every browser, so check the site in the others.
 
 In CI every site job benchmarks its site, and the `bench-report` job of the same run turns the
 results into one report: in the run's summary and, on a pull request, in one comment updated by
