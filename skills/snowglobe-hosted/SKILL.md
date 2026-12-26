@@ -1,6 +1,6 @@
 ---
 name: snowglobe-hosted
-description: Use when working on the hosted side of snowglobe: the snowglobe-hosted handoff server (accounts, machines, saves, leases, teams, pushing team images, `/run/<token>/` links). Covers what works today and what does not; building and running locally is snowglobe-build and snowglobe-run.
+description: 'Use when working on the hosted side of snowglobe: the snowglobe-hosted handoff server (accounts, machines, saves, leases, teams, pushing team images, `/run/<token>/` links). Covers what works today and what does not; building and running locally is snowglobe-build and snowglobe-run.'
 ---
 
 # Hosted (the handoff server)

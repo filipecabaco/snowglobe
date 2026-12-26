@@ -54,7 +54,9 @@ docs' frame, [`site/templates/docs.html.eex`](site/templates/docs.html.eex)).
 - [CLI reference](https://filipecabaco.github.io/snowglobe/docs/reference/): every command, flag, label and environment variable
 
 For agents, the site also serves a plain-text summary of the CLI at
-[llms.txt](https://filipecabaco.github.io/snowglobe/llms.txt).
+[llms.txt](https://filipecabaco.github.io/snowglobe/llms.txt), and coding agents can install
+[skills](skills/) for each task (building, running, fleets, networking, making a site faster):
+`npx skills add filipecabaco/snowglobe`.
 
 ## Share a run as a post
 

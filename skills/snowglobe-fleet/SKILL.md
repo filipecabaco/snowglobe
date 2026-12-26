@@ -1,6 +1,6 @@
 ---
 name: snowglobe-fleet
-description: Use when writing, reading or applying a `snowglobe.toml` fleet file: `snowglobe diff`, `apply`, `down`, `top`, templates, snapshots, services, machines, health checks, `[supervisors.*]`, `[links.*]`, `[network]` modes, instances, and running the same file in a browser at /fleet/. Link and egress semantics are in snowglobe-networking.
+description: 'Use when writing, reading or applying a `snowglobe.toml` fleet file: `snowglobe diff`, `apply`, `down`, `top`, templates, snapshots, services, machines, health checks, `[supervisors.*]`, `[links.*]`, `[network]` modes, instances, and running the same file in a browser at /fleet/. Link and egress semantics are in snowglobe-networking.'
 ---
 
 # Fleet files (`snowglobe.toml`)

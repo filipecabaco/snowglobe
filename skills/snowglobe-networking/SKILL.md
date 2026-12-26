@@ -1,6 +1,6 @@
 ---
 name: snowglobe-networking
-description: Use when a snowglobe guest needs the network: `--network fetch`, `--tunnel`, `--tunnel-token`, `--allow-private`, egress, `[links.*]` and `as`/`as_port`, ports 80 and 443 on a link, WebSockets, CORS 502s. Covers what leaves a machine and what is refused; fleet syntax is snowglobe-fleet.
+description: 'Use when a snowglobe guest needs the network: `--network fetch`, `--tunnel`, `--tunnel-token`, `--allow-private`, egress, `[links.*]` and `as`/`as_port`, ports 80 and 443 on a link, WebSockets, CORS 502s. Covers what leaves a machine and what is refused; fleet syntax is snowglobe-fleet.'
 ---
 
 # Networking

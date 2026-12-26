@@ -20,6 +20,7 @@ The CLI and daemon are the main way to work. The browser pages are one more plac
 | Task | Load |
 |---|---|
 | Turn an image, Dockerfile or directory into a site; flags and `LABEL snowglobe.*` | snowglobe-build |
+| A site is slow: what to try, `snowglobe learn`, `--machine`, benchmarks | snowglobe-tuning |
 | Run a site: `serve`, `run`, `sh`, `cp`, daemon, `up`, `snowglobe ui`, saving | snowglobe-run |
 | Write or operate `snowglobe.toml`: `diff`, `apply`, `down`, `top`, templates, services, links, health checks, supervisors | snowglobe-fleet |
 | `--network fetch`, egress, `--tunnel`, links between machines, WebSockets | snowglobe-networking |
