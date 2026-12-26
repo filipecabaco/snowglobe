@@ -280,9 +280,9 @@ func NativeSource(version string) *native.Image {
 //
 // After the snapshot it types each exercise command into the app and records what it reads.
 func (i *Image) Snapshot(out string, memoryMB int, ready string, exercises []string, network string,
-	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, user *UserProgram,
+	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, extenders []string, user *UserProgram,
 ) error {
-	args := append([]string{VM}, SnapshotArgs("/out/system", memoryMB, ready, exercises, network, tunnels, allowPrivate, cpus, buildCPUs, sandbox, memoryCgroup, zstdLevel, user)...)
+	args := append([]string{VM}, SnapshotArgs("/out/system", memoryMB, ready, exercises, network, tunnels, allowPrivate, cpus, buildCPUs, sandbox, memoryCgroup, zstdLevel, extenders, user)...)
 	var extra []string
 	if network != "none" {
 		extra = NetworkArgs()
@@ -306,13 +306,13 @@ type UserProgram struct {
 }
 
 // SnapshotArgs are snowglobe-vm's arguments to boot the site's system directory and snapshot it
-// (its state compressed at zstdLevel, or snowglobe-vm's default with 0),
-// in the tools container or natively. With user (a program and its arguments), there is no kernel to
+// (its state compressed at zstdLevel, or snowglobe-vm's default with 0), its extenders
+// (files in it) merged into one, in the tools container or natively. With user (a program and its arguments), there is no kernel to
 // boot: the program runs, and is snapshotted, on its own (snowglobe build --kernel none).
 // memoryCgroup boots the guest with its kernel's memory controller on (what memory_limit_mb
 // needs; off, a fork-heavy job runs ~5% faster).
 func SnapshotArgs(system string, memoryMB int, ready string, exercises []string, network string,
-	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, user *UserProgram,
+	tunnels []tunnel.Tunnel, allowPrivate bool, cpus, buildCPUs int, sandbox, memoryCgroup bool, zstdLevel int, extenders []string, user *UserProgram,
 ) []string {
 	// "gpu": a network device for the GPU's link and nothing else (a site built with --gpu and no
 	// network): the device is there, its egress denied
@@ -338,6 +338,9 @@ func SnapshotArgs(system string, memoryMB int, ready string, exercises []string,
 	}
 	for _, e := range exercises {
 		args = append(args, "--exercise", e)
+	}
+	for _, e := range extenders {
+		args = append(args, "--extender", e)
 	}
 	// A machine with a kernel reports the memory it freed, so the snapshot leaves it out (the
 	// site's run.json says so: every restore must have the same device)

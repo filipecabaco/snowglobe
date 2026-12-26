@@ -20,6 +20,7 @@ func TestWriteRead(t *testing.T) {
 	write("run.json", `{"title":"t"}`)
 	write("system/state.bin.zst", "STATE")
 	write("system/user.bin", "PROCESS") // a site with no kernel's
+	write("system/extenders.bin", "EXTENDERS")
 	write("system/filesystem.json", `{"fsroot":[["bin",1,2,["abc123"]]],"version":3}`)
 	write("system/filesystem/abc123", "BLOB")
 	write("system/filesystem/unused", "NOT NAMED") // a pooled neighbour's: left out
@@ -43,7 +44,7 @@ func TestWriteRead(t *testing.T) {
 		}
 		return string(data[f[0] : f[0]+f[1]])
 	}
-	if get("run.json") != `{"title":"t"}` || get("system/state.bin.zst") != "STATE" || get("blob/abc123") != "BLOB" || get("system/user.bin") != "PROCESS" {
+	if get("run.json") != `{"title":"t"}` || get("system/state.bin.zst") != "STATE" || get("blob/abc123") != "BLOB" || get("system/user.bin") != "PROCESS" || get("system/extenders.bin") != "EXTENDERS" {
 		t.Fatal("contents differ")
 	}
 	if _, ok := files["blob/unused"]; ok {

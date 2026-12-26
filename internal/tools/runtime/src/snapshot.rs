@@ -87,6 +87,7 @@ pub fn main(args: &Args) -> Result<u8, String> {
     let cols = args.get("cols").map_or(Ok(COLS), str::parse).map_err(|_| "--cols: not a number")?;
     let rows = args.get("rows").map_or(Ok(ROWS), str::parse).map_err(|_| "--rows: not a number")?;
 
+    crate::extender::install(&system, &args.all("extender"))?;
     // A site with no kernel (snowglobe build --kernel none): the program runs on its own, nothing to boot
     let user = args.all("user");
     if !user.is_empty() {

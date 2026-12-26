@@ -123,6 +123,8 @@ type Runtime struct {
 	CPUs     int    `json:"cpus"` // more than one: the page must be cross-origin isolated (its sw.js)
 	Network  string `json:"network"`
 	JIT      bool   `json:"jit"` // false: the machine keeps the interpreter
+	// system/extenders.bin: what earlier runs of its programs compiled
+	Extenders bool `json:"extenders,omitempty"`
 	// The snapshot was saved with free page reporting: the machine needs the same device
 	FreePageReporting bool `json:"free_page_reporting,omitempty"`
 	// What the guest's writes may keep in the page, as run.json says; 0: machine-core.js's default
@@ -224,6 +226,7 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 			Kernel    string `json:"kernel"`              // "none": no kernel, its program is a process
 			SavedAtMs int64  `json:"saved_at_ms"`
 			FSLimit   int    `json:"fs_write_limit_mb"`
+			Extenders bool   `json:"extenders"`
 			Agent     *struct {
 				Name      string   `json:"name"`
 				Purpose   string   `json:"purpose"`
@@ -295,7 +298,7 @@ func WriteAgentPage(root string) ([]Runtime, error) {
 			UserState: userState, UserSavedAtMs: run.SavedAtMs,
 			Name: name, Title: run.Title, Purpose: run.Agent.Purpose, Sample: run.Agent.Sample, Watch: run.Agent.Watch,
 			Base: "../" + e.Name() + "/", BaseURL: string(m[1]), BuildID: buildID, MemoryMB: run.MemoryMB, CPUs: run.CPUs, Network: run.Network, JIT: run.JIT == nil || *run.JIT,
-			FreePageReporting: run.FreePages, FSWriteLimitMB: run.FSLimit, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
+			FreePageReporting: run.FreePages, FSWriteLimitMB: run.FSLimit, Extenders: run.Extenders, dir: dir, source: run.Source, exposedTo: run.Agent.ExposedTo,
 		})
 	}
 	if len(all) == 0 {

@@ -16,6 +16,7 @@
 
 mod b64;
 mod driver;
+mod extender;
 mod hw;
 mod image;
 mod job;
@@ -48,10 +49,11 @@ fn usage() -> ExitCode {
                         [--zstd-level N]   (1 to 19, default 19: the snapshot's compression)
                         [--ready TEXT] [--exercise COMMAND ...] [--sandbox] [--memory-cgroup]
                         [--tunnel [HOST:]PORT=URL ...] [--egress none|internet|private] [--allow-private]
+                        [--extender FILE ...]   (in the system directory: merged into extenders.bin)
                         [--user PROGRAM --user ARG ... [--user-env NAME=VALUE ...] [--user-cwd DIR] [--user-hostname NAME]]   (no kernel: the program runs on its own)
   snowglobe-vm run <site dir> [--blobs DIR] [--detached] [--socket PATH] [--forward PORT:GUEST ...]
                    [--tunnel [HOST:]PORT=URL ...] [--egress none|https|internet|private] [--allow-private] [--record-reads FILE]
-                   [--workspace DIR --cmd COMMAND [--env K=V ...] [--env-file JSON] [--timeout SECS]]
+                   [--workspace DIR --cmd COMMAND [--learn FILE] [--env K=V ...] [--env-file JSON] [--timeout SECS]]
                    [--max-runtime SECS] [--stop-file PATH ...] [--log-dir DIR]
                    [--jit on|off]   (over the site's own choice; ARMLESS_JIT=off as well)
                    [--serve SOCKET --jobs-root DIR [--max-jobs N]]   (jobs forked from one restore)
@@ -63,6 +65,7 @@ fn usage() -> ExitCode {
   (a bundle takes run's flags itself: ./site --workspace DIR --cmd COMMAND)
   snowglobe-vm exec [--socket PATH] <command>
   snowglobe-vm attach [--socket PATH]
+  snowglobe-vm learn --out FILE [--name NAME] <site dir | extender>...   (an extender of the code they compiled)
   snowglobe-vm hw-check   (exit 0 if a kernel's CPUs run in hardware here; ARMLESS_HV=0 turns that off)"
     );
     ExitCode::from(2)
@@ -111,9 +114,11 @@ impl Args {
     }
 }
 
-pub const RUN_FLAGS: &[&str] = &["egress", "max-runtime", "stop-file", "log-dir", "blobs", "socket", "forward", "tunnel", "record-reads", "workspace", "cmd", "env", "env-file", "timeout", "serve", "jobs-root", "max-jobs", "max-machines", "state", "server", "jit", "cpus",
+pub const RUN_FLAGS: &[&str] = &["egress", "max-runtime", "stop-file", "log-dir", "blobs", "socket", "forward", "tunnel", "record-reads", "learn", "workspace", "cmd", "env", "env-file", "timeout", "serve", "jobs-root", "max-jobs", "max-machines", "state", "server", "jit", "cpus",
     // A job's limits (limits.rs) and where its result is written
     "disk-limit", "max-rss", "memory-limit", "cpus-limit", "pids-limit", "cpu-time", "output-limit", "copy-limit", "status-file"];
+
+pub const LEARN_FLAGS: &[&str] = &["out", "name"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -137,9 +142,10 @@ fn main() -> ExitCode {
             if let Some(line) = lifeline::inherited() {
                 lifeline::watch(line, || lifeline::stop("the build that started this snapshot"));
             }
-            Args::parse(rest, &["memory", "cpus", "build-cpus", "network", "ready", "exercise", "cols", "rows", "tunnel", "user", "user-env", "user-cwd", "user-hostname", "zstd-level"])
+            Args::parse(rest, &["memory", "cpus", "build-cpus", "network", "ready", "exercise", "cols", "rows", "tunnel", "user", "user-env", "user-cwd", "user-hostname", "zstd-level", "extender"])
                 .and_then(|a| snapshot::main(&a))
         },
+        "learn" => Args::parse(rest, LEARN_FLAGS).and_then(|a| extender::learn(&a)),
         "run" => Args::parse(rest, RUN_FLAGS).and_then(|a| run::main(&a, None)),
         "hw-check" => hw::check().map(|ok| {
             println!("{ok}");

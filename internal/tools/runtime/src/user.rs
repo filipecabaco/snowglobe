@@ -26,6 +26,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use armless::jit::profile::Page;
 use armless::platform::NativePlatform;
 use armless::vm::Vm;
 use armless_user::{ExecError, ExecOptions, Process, Smp, Status, StdStreams};
@@ -245,10 +246,11 @@ impl Shared {
 }
 
 /// Why the program's CPUs stopped short of its end: a save asked for (its path and where the answer
-/// goes), or a restart_app (where the answer goes)
+/// goes), a restart_app, or what they compiled (where the answer goes)
 enum Pause {
     Save(PathBuf, SaveReply),
     Restart(RestartReply),
+    Compiled(std::sync::mpsc::Sender<Vec<Page>>),
 }
 
 /// Where a restart_app's answer goes
@@ -278,6 +280,8 @@ struct Io {
     jobs: Vec<Asked>,
     /// A save asked for (`snapshot save`): the machine and the process, to this path
     saves: Vec<(PathBuf, SaveReply)>,
+    /// What the CPUs compiled so far, asked for (`run --learn`)
+    compiled: Vec<std::sync::mpsc::Sender<Vec<Page>>>,
     /// Restarts of the program asked for (a template's restart_app)
     restarts: Vec<RestartReply>,
 }
@@ -578,6 +582,7 @@ pub fn run(args: &Args, site: &Site, spec: &Spec, title: &str, image: Option<ima
         let dir = PathBuf::from(ws);
         let w = job::Workspace { dir: dir.clone(), command, env, timeout, limits: crate::limits::Limits::from_args(args)? };
         let rx = ask_job(&shared, w.request()?);
+        let (learn, io) = (args.get("learn").map(PathBuf::from), shared.clone());
         std::thread::spawn(move || {
             let code = match rx.recv() {
                 Ok(Ok(done)) => {
@@ -585,6 +590,12 @@ pub fn run(args: &Args, site: &Site, spec: &Spec, title: &str, image: Option<ima
                     let mut out = std::io::stdout();
                     let _ = out.write_all(&done.output);
                     let _ = out.flush();
+                    if let Some(file) = learn {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        io.io.lock().unwrap().compiled.push(tx);
+                        io.changed.notify_all();
+                        crate::extender::add(&file, &rx.recv().unwrap_or_default());
+                    }
                     let code = crate::limits::exit_code(&done);
                     crate::limits::say_why(&done, timeout);
                     crate::limits::write_status(&done, code);
@@ -738,6 +749,9 @@ pub fn drive(vm: &mut Vm<NativePlatform>, p: &mut Process, shared: &Arc<Shared>)
             Some(Pause::Save(path, answer)) => {
                 let _ = answer.send(save_machine(vm, p, &path));
             },
+            Some(Pause::Compiled(answer)) => {
+                let _ = answer.send(vm.cpus.iter().flat_map(|c| c.jit_profile()).collect());
+            },
             Some(Pause::Restart(answer)) => {
                 let _ = answer.send(restart(vm, p, shared, &mut running));
             },
@@ -771,6 +785,9 @@ fn stretch(
                 let mut io = shared.io.lock().unwrap();
                 if let Some((path, answer)) = (!io.saves.is_empty()).then(|| io.saves.remove(0)) {
                     break (None, Some(Pause::Save(path, answer)));
+                }
+                if let Some(answer) = io.compiled.pop() {
+                    break (None, Some(Pause::Compiled(answer)));
                 }
                 if let Some(answer) = (!io.restarts.is_empty()).then(|| io.restarts.remove(0)) {
                     break (None, Some(Pause::Restart(answer)));
@@ -827,7 +844,7 @@ fn stretch(
                     let soon = blobs || running.is_empty() && !queued.is_empty();
                     let most = Duration::from_millis(if soon { 1 } else if running.is_empty() { 50 } else { 10 });
                     let wait = wake.map_or(most, |w| w.saturating_duration_since(Instant::now())).min(most);
-                    if io.input.is_empty() && io.resize.is_none() && io.jobs.is_empty() && io.saves.is_empty() && io.restarts.is_empty() {
+                    if io.input.is_empty() && io.resize.is_none() && io.jobs.is_empty() && io.saves.is_empty() && io.compiled.is_empty() && io.restarts.is_empty() {
                         let _ = shared.changed.wait_timeout(io, wait);
                     }
                 },

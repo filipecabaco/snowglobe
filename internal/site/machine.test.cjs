@@ -1273,6 +1273,14 @@ test('the build\'s JIT profile reaches armless as an absolute URL', async () => 
   assert.equal(UserArmless.last.options.jit_profile, 'https://x.example/py/system/jit-profile.bin?v=1');
 });
 
+test('the site\'s extenders reach armless as absolute URLs, and a site without any says nothing of them', async () => {
+  const cfg = MC.located('https://x.example/py/', { initial_state: 's', extenders: ['system/extenders.bin?v=1'], filesystem: {} });
+  const core = new MC.Core({ config: cfg, Armless: UserArmless, agent: null });
+  await core.boot(cfg.initial_state);
+  assert.deepEqual(UserArmless.last.options.extenders, ['https://x.example/py/system/extenders.bin?v=1']);
+  assert.ok(!('extenders' in MC.located('https://x.example/py/', { filesystem: {} })));
+});
+
 test('no kernel: the process (user_state) is an absolute URL, and boots with the site\'s own snapshot', async () => {
   const cfg = MC.located('https://x.example/py/', { wasm: 'a.wasm', initial_state: 'system/state.bin.zst?v=1', user_state: 'system/user.bin?v=1',
     filesystem: { json: 'system/filesystem.json', baseurl: 'system/filesystem/' } });

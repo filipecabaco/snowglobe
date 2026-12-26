@@ -107,6 +107,9 @@ type Options struct {
 	// BuildArgs are a Dockerfile's ARGs, "NAME=VALUE" (docker build --build-arg): one Dockerfile,
 	// several sites (examples/ollama's Ollama version, say). Only for a Dockerfile source
 	BuildArgs []string
+	// Extenders are files or URLs of what earlier runs of the image's programs taught the JIT
+	// (snowglobe learn), for runs of the site. Empty: the label snowglobe.extender
+	Extenders []string
 	// SourceName is what the site calls its source (the page's default title, run.json's source):
 	// the source itself unless given, as a daemon names a context it was sent rather than where
 	// it keeps it
@@ -122,7 +125,9 @@ type Settings struct {
 	// SkippedCPUs: the CPUs the image asks for (its label) that a build with no kernel runs on one
 	SkippedCPUs int
 	// JIT: runs compile hot guest code (the default) rather than keep the interpreter
-	JIT         bool
+	JIT bool
+	// Extenders: what runs start from knowing of the image's code
+	Extenders   []extender
 	Command     string
 	Ready       string
 	Memory      int
@@ -362,6 +367,15 @@ func Run(o Options, version string) error {
 	}
 
 	if err := step("Boot and snapshot", func() error {
+		extenders, err := placeExtenders(s.Extenders, fs, filepath.Join(out, "system"))
+		if err != nil {
+			return err
+		}
+		defer func() {
+			for _, e := range extenders {
+				_ = os.Remove(filepath.Join(out, "system", e))
+			}
+		}()
 		snapshot := func() error {
 			// The snapshot opens its tunnels natively: one token for the whole boot, fetched
 			// for each, so a boot again after a stall doesn't start on a token minutes old
@@ -371,7 +385,7 @@ func Run(o Options, version string) error {
 			}
 			if nativeBoot {
 				cmd := exec.CommandContext(context.Background(), vm, tools.SnapshotArgs(filepath.Join(out, "system"), s.Memory, s.Ready, s.Exercise,
-					bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, userProgram(s))...)
+					bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, extenders, userProgram(s))...)
 				cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 				// It ends with this build, however the build ends (a SIGTERM, a kill -9, the
 				// daemon that started the build stopping): never left booting on its own
@@ -380,7 +394,7 @@ func Run(o Options, version string) error {
 				}
 				return cmd.Run()
 			}
-			return t.Snapshot(out, s.Memory, s.Ready, s.Exercise, bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, userProgram(s))
+			return t.Snapshot(out, s.Memory, s.Ready, s.Exercise, bootNetwork(s), tunnels, o.AllowPrivate, s.CPUs, s.BuildCPUs, o.Sandbox, o.MemoryLimits, level, extenders, userProgram(s))
 		}
 		return retryStalled(snapshot, os.Stderr)
 	}); err != nil {
@@ -435,7 +449,7 @@ func packsBoot(o Options, s *Settings) bool {
 // Page is the page a build with these settings renders.
 func Page(s *Settings, version string) site.Page {
 	return site.Page{
-		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit, CPUs: s.CPUs, JIT: s.JIT, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
+		Title: s.Title, MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit, CPUs: s.CPUs, JIT: s.JIT, Extenders: len(s.Extenders) > 0, User: s.Kernel == "none", FreePageReporting: s.Kernel != "none",
 		Tunnels: s.Tunnels, TunnelToken: s.TunnelToken, ConsoleCols: tools.ConsoleCols, ConsoleRows: tools.ConsoleRows,
 		Agent: s.Agent, AgentExposedTo: s.AgentExposedTo, Version: version,
 	}
@@ -450,8 +464,9 @@ type RunInfo struct {
 	Ready         string          `json:"ready,omitempty"`    // what the snapshot waited for
 	Exercise      []string        `json:"exercise,omitempty"` // typed in after it (bench/ replays them)
 	MemoryMB      int             `json:"memory_mb"`
-	JIT           bool            `json:"jit"`              // runs compile hot guest code; false: the interpreter
-	Kernel        string          `json:"kernel,omitempty"` // "none": the command runs with no kernel
+	JIT           bool            `json:"jit"`                 // runs compile hot guest code; false: the interpreter
+	Extenders     bool            `json:"extenders,omitempty"` // system/extenders.bin: what its runs start from knowing of its code
+	Kernel        string          `json:"kernel,omitempty"`    // "none": the command runs with no kernel
 	Network       string          `json:"network"`
 	GPU           bool            `json:"gpu,omitempty"`                 // the guest may use the host's GPU (armless-gpu)
 	GPUMemoryMB   int             `json:"gpu_memory_mb,omitempty"`       // its buffers' budget; 0: armless's default
@@ -506,8 +521,9 @@ func writeRunInfo(out string, o Options, s *Settings, fs *rootfs.Result, packFil
 	info := RunInfo{
 		Title: s.Title, Source: first(o.SourceName, o.Source), Command: s.Command, Ready: s.Ready, Exercise: s.Exercise,
 		MemoryMB: s.Memory, Network: s.Network, GPU: s.GPU, GPUMemoryMB: s.GPUMemory, FSWriteLimitMB: s.FSWriteLimit,
-		JIT:    s.JIT,
-		Kernel: map[bool]string{true: "none"}[s.Kernel == "none"],
+		JIT:       s.JIT,
+		Extenders: len(s.Extenders) > 0,
+		Kernel:    map[bool]string{true: "none"}[s.Kernel == "none"],
 		// The snapshot was saved with the device (tools.SnapshotArgs): every restore needs it too
 		FreePages: s.Kernel != "none",
 		Tunnels:   s.Tunnels, TunnelToken: s.TunnelToken,
@@ -645,6 +661,12 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 		return nil, fmt.Errorf("jit %q: use on or off", jit)
 	}
 
+	extenders, err := extendersOf(o.Extenders, label("extender"))
+	if err != nil {
+		return nil, err
+	}
+	s.Extenders = extenders
+
 	// Networking is opt-in: "fetch" turns the guest's HTTP requests into the browser's fetch()
 	s.Network = first(o.Network, label("network"), "none")
 	if s.Network != "none" && s.Network != "fetch" {
@@ -689,7 +711,6 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 			return nil, fmt.Errorf("label %stunnels must be a JSON array of [HOST:]PORT=URL: %w", labelPrefix, err)
 		}
 	}
-	var err error
 	if s.Tunnels, err = tunnel.ParseAll(specs); err != nil {
 		return nil, err
 	}
