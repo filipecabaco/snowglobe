@@ -158,6 +158,28 @@ jobs:
               cargo test --locked'
           sudo chown -R "$(id -u)" ~/cargo-cache
 
+  # snowglobe-vm for macOS (Apple silicon), built and signed on Linux: GitHub's Macs often never
+  # start. A release publishes this very file
+  runtime-macos:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/macos-cache
+          key: runtime-macos-${{ hashFiles('internal/tools/macos/**', 'internal/tools/runtime/Cargo.lock') }}
+
+      - name: Build snowglobe-vm for macOS
+        run: CACHE_DIR=~/macos-cache sh internal/tools/macos/build.sh vm/darwin_arm64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-darwin
+          path: vm/
+          retention-days: 1
+
   # The tools image (snowglobe-vm, compiled from Rust, and the page runtime) is built once and
   # loaded by every site job; it's cached until its sources change
   tools:
