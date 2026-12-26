@@ -54,6 +54,7 @@ func TestWriteAgentPageNamedMachine(t *testing.T) {
 	run := agentRun("Python", 1)
 	run["network"] = "fetch"
 	run["fs_write_limit_mb"] = 512
+	run["machine"] = map[string]any{"jit_threshold": 8192}
 	run["agent"].(map[string]any)["name"] = "python"
 	fakeSite(t, root, "python-agent", run, "armless")
 	fakeSite(t, root, "python", map[string]any{"title": "Python", "memory_mb": 512, "network": "none", "cpus": 1}, "armless") // the page for people: no agent
@@ -61,7 +62,8 @@ func TestWriteAgentPageNamedMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runtimes) != 1 || runtimes[0].Name != "python" || runtimes[0].Base != "../python-agent/" || runtimes[0].Network != "fetch" || runtimes[0].FSWriteLimitMB != 512 {
+	if len(runtimes) != 1 || runtimes[0].Name != "python" || runtimes[0].Base != "../python-agent/" || runtimes[0].Network != "fetch" || runtimes[0].FSWriteLimitMB != 512 ||
+		runtimes[0].Machine == nil || *runtimes[0].Machine.JITThreshold != 8192 {
 		t.Fatalf("runtimes: %+v", runtimes)
 	}
 	if _, err := os.Stat(filepath.Join(root, AgentDir, "python", "index.html")); err != nil {

@@ -253,6 +253,10 @@
       memory_mb: {{.MemoryMB}},
       cpus,
       jit: {{.JIT}},
+      {{- if .Machine}}
+      // What this site runs faster with than with armless's defaults (snowglobe build --machine)
+      ...{{.Machine}},
+      {{- end}}
       {{- if .FSWriteLimitMB}}
       // What the guest's writes may keep in this page (else machine-core.js's default, with no kernel)
       fs_write_limit_mb: {{.FSWriteLimitMB}},

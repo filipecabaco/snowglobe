@@ -25,6 +25,9 @@
 //   --timeout S          per visit, until the terminal runs (240; ×4 throttled)
 //   --name NAME          the site's name in the results (its directory's name); one site only
 //   --retries N          retry a failed repetition this many times (1)
+//   --machine JSON       the machine's options, over those the site was built with, e.g.
+//                        '{"jit_threshold":1024}' (tune.mjs tries them so)
+//   --channel NAME       an installed browser instead of Playwright's Chromium, e.g. chrome
 //   --headed             show the browser
 //
 // It exits non-zero only when the harness fails (a scenario with no repetition that worked), never
@@ -51,6 +54,8 @@ const { values: opt, positionals: sites } = parseArgs({
     timeout: { type: "string", default: "240" },
     name: { type: "string" },
     retries: { type: "string", default: "1" },
+    machine: { type: "string", default: "{}" },
+    channel: { type: "string" },
     headed: { type: "boolean", default: false },
   },
 });
@@ -72,8 +77,21 @@ const settleMs = Number(opt.settle) * 1000;
 const quietMs = Number(opt.quiet);
 const timeoutMs = Number(opt.timeout) * 1000;
 const retries = Number(opt.retries);
+const machine = JSON.parse(opt.machine);
 const COMMAND_CAP = 180_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Before any page script: the machines the page makes have these options too
+const override = (options) => {
+  let host;
+  Object.defineProperty(window, "SnowglobeHost", {
+    configurable: true,
+    get: () => host,
+    set(v) {
+      host = { ...v, createMachine: (o) => v.createMachine({ ...o, config: { ...o.config, ...options } }) };
+    },
+  });
+};
 
 // Before any page script: when the page publishes window.snowglobe, follow the guest's console
 const hook = () => {
@@ -95,7 +113,7 @@ const hook = () => {
   });
 };
 
-const browser = await chromium.launch({ headless: !opt.headed });
+const browser = await chromium.launch({ headless: !opt.headed, channel: opt.channel });
 let failed = false;
 const results = [];
 try {
@@ -249,6 +267,7 @@ async function benchSite(dir) {
       await attempt(`rep ${r}`, async () => {
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         await context.addInitScript(hook);
+        await context.addInitScript(override, machine);
         try {
           const cold = await visit(context, { label: "cold", settle: wantsWarm ? settleMs : 0 });
           let warm;
@@ -268,6 +287,7 @@ async function benchSite(dir) {
       await attempt(`throttled rep ${r}`, async () => {
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         await context.addInitScript(hook);
+        await context.addInitScript(override, machine);
         server.setThrottle(throttle);
         try {
           const { result } = await visit(context, { label: "throttled" });
@@ -299,7 +319,7 @@ async function benchSite(dir) {
       runner: `${os.platform()} ${os.arch()}, ${os.cpus().length} × ${os.cpus()[0]?.model ?? "?"}`,
       browser: `chromium ${browser.version()}`,
     },
-    config: { reps, throttled_reps: throttledReps, throttle: opt.throttle, settle_s: settleMs / 1000, quiet_ms: quietMs, scenarios: [...scenarios] },
+    config: { reps, throttled_reps: throttledReps, throttle: opt.throttle, settle_s: settleMs / 1000, quiet_ms: quietMs, scenarios: [...scenarios], machine },
     scenarios: {},
     errors,
   };
