@@ -289,6 +289,9 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
   `snowglobe stop <name>` stops one (natively: through its stop file, killing its job and logging
   why).
 - `snowglobe warm <site> <reads.json ...>` adds the files runs recorded to the site's warm pack.
+- `snowglobe learn <dir | image | site> ... -o FILE` makes an extender (or adds to it) for `build --extender`: it
+  builds the image, runs the executable files of the directory's `learn/` (or `--programs DIR`) and `--run CMD`s,
+  each in a machine of its own, and keeps what the JIT compiled. A program that fails stops it.
 - `snowglobe tools` builds or finds the tools image; `snowglobe version`.
 
 ## Build flags (and the image labels they override)
@@ -300,6 +303,9 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - `--cpus N` / `snowglobe.cpus`: guest CPUs, 1 to 8 (default 1); each runs in a Web Worker.
 - `--exercise CMD` (repeatable) / `snowglobe.exercise` (JSON array): commands typed after the snapshot; the files they read are preloaded.
 - `--warm REGEX` / `snowglobe.warm`: extra guest paths to preload.
+- `--extender FILE|URL` (repeatable) / `snowglobe.extender` (JSON array of paths in the image): what earlier
+  runs of the image's programs compiled (`snowglobe learn`), so the JIT compiles them whole at once. Only for
+  the same build of a program; a hint, never a different result.
 - `--network fetch` / `snowglobe.network`: give the guest a network (default `none`).
 - `--gpu on` / `snowglobe.gpu`: let the guest run WebGPU compute on the visitor's GPU (natively, the
   host's) through `gpu.internal:7070` (default `off`; experimental). Without `--network fetch` the

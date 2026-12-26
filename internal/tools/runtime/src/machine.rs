@@ -124,6 +124,9 @@ pub fn new_vm_on(spec: &Spec, site: &Site, jit: bool, ram: Option<armless::Ram>)
             cpu.enable_native_jit();
         }
     }
+    if let Some(e) = crate::extender::of(site) {
+        vm.extend(&[e]);
+    }
     vm.board.load_filesystem(&site.need("system/filesystem.json")?)?;
     // With a network, the guest's HTTPS ends in the machine's web relay, with certificates from
     // the CA made for this site (which the guest trusts); its requests then go out from here. A

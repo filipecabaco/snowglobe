@@ -488,6 +488,9 @@ pub fn main(args: &Args, bundled: Option<Site>) -> Result<u8, String> {
         if let Some(learned) = &learned {
             learned.learn(&runner);
         }
+        if let Some(file) = args.get("learn") {
+            crate::extender::add(std::path::Path::new(file), &runner.jit_profile());
+        }
         return Ok(driver::end("end", code));
     }
 
@@ -598,7 +601,7 @@ pub fn main(args: &Args, bundled: Option<Site>) -> Result<u8, String> {
 }
 
 /// What a run may touch (`sandbox`): it reads the site and looks for its stop files; it writes
-/// the JIT profile cache, its logs, a job's workspace and the reads it records; it makes its
+/// the JIT profile cache, its logs, a job's workspace and the reads it records or the extender it teaches; it makes its
 /// control socket and listens on the ports it forwards.
 fn policy(args: &Args, site: &Site, controls: &driver::Controls, log_dir: Option<&std::path::Path>, socket: &str, network: bool) -> sandbox::Policy {
     let mut write: Vec<PathBuf> = profile::cache_path(site).and_then(|p| sandbox::parent_of(&p)).into_iter().collect();
@@ -607,7 +610,7 @@ fn policy(args: &Args, site: &Site, controls: &driver::Controls, log_dir: Option
     if let Some(ws) = args.get("workspace") {
         write.push(PathBuf::from(ws));
     }
-    if let Some(p) = args.get("record-reads") {
+    for p in [args.get("record-reads"), args.get("learn")].into_iter().flatten() {
         write.extend(sandbox::parent_of(std::path::Path::new(p)));
     }
     sandbox::Policy {

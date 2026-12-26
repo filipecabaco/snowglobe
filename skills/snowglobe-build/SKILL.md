@@ -22,6 +22,7 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 | `--ready TEXT` | `snowglobe.ready` | Console text that means "snapshot now". Default: 5 s of quiet. |
 | `--exercise CMD` (repeat) | `snowglobe.exercise` (JSON array) | Commands typed after the snapshot; files they read are preloaded. |
 | `--warm REGEX` | `snowglobe.warm` | Extra guest paths to preload. |
+| `--extender FILE\|URL` (repeat) | `snowglobe.extender` (JSON array of image paths) | What earlier runs of the same programs compiled (`snowglobe learn`): faster, same results. |
 | `--title TEXT` | `snowglobe.title` | Page title. |
 | `--memory MB` | `snowglobe.memory` | Guest RAM, default 512. |
 | `--cpus N` | `snowglobe.cpus` | 1 to 8, default 1. |
@@ -64,6 +65,7 @@ LABEL snowglobe.title="Python" snowglobe.ready=">>> " \
 | `snowglobe pack <site> [-o site.tar.gz]` | One tarball (.tar.gz or .tar.zst) for a CDN. |
 | `snowglobe bundle <dir\|url> [-o FILE] [--target linux\|darwin]` | One executable that runs the site. |
 | `snowglobe warm <dir> <reads.json ...>` | Add files recorded by `run --record-reads`. |
+| `snowglobe learn <dir \| image> -o FILE` | Make an extender for `build --extender`: runs the executable files of `<dir>/learn/` (or `--programs DIR`, `--run CMD`) and keeps what the JIT compiled. |
 | `snowglobe agent-pages <dir>` | See snowglobe-agents. |
 
 More: https://filipecabaco.github.io/snowglobe/docs/building/ and the "Build flags" section of https://filipecabaco.github.io/snowglobe/llms.txt

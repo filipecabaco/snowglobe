@@ -68,6 +68,23 @@ LABEL snowglobe.title="Python in the browser" \
 npm test                                    <span class="dim"># anything that talks to 127.0.0.1:5000</span>
 snowglobe stop api &amp;&amp; snowglobe warm dist api-reads.json</pre>
 
+          <h2 class="h3" id="extenders">Extenders</h2>
+          <p>A page interprets code until it gets hot, then compiles it. An extender says from the start which code
+            of a program is worth compiling together, learned from earlier runs of it. Put programs that use what
+            the image runs in a <code>learn/</code> directory beside its Dockerfile, as executable files (a script
+            starts with its <code>#!</code> line), and make one:</p>
+          <pre>snowglobe learn examples/python -o python.ext
+snowglobe build examples/python --extender python.ext</pre>
+          <p>snowglobe builds the image, runs each program in a machine of its own and keeps what was compiled. A
+            program that fails stops it. For an image with no directory, name the programs, or commands:
+            <code>snowglobe learn python:3.13-alpine --programs train --run "python3 -m json.tool data.json" -o python.ext</code>.
+            Run it again with the same <code>-o</code> to add to the extender. The programs should be like what
+            visitors will run, but needn't be the same: most of what they share is the interpreter.</p>
+          <p>It knows code by its contents, so it serves any image with the same build of the program (the same
+            <code>python3</code> package, say) and does nothing for another build: make it again when the package
+            changes. An extender is data and only a hint: a wrong one costs time, never a wrong result. An image can
+            carry its own: put it in the image and name its path in <code>snowglobe.extender</code>.</p>
+
           <h2 class="h3" id="cpus">CPUs and memory</h2>
           <ul>
             <li><code>--memory MB</code> sets the guest's RAM (512 by default).</li>

@@ -24,6 +24,7 @@ import (
 	"github.com/filipecabaco/snowglobe/internal/build"
 	"github.com/filipecabaco/snowglobe/internal/bundle"
 	"github.com/filipecabaco/snowglobe/internal/instance"
+	"github.com/filipecabaco/snowglobe/internal/learn"
 	"github.com/filipecabaco/snowglobe/internal/lifeline"
 	"github.com/filipecabaco/snowglobe/internal/mcp"
 	"github.com/filipecabaco/snowglobe/internal/native"
@@ -92,6 +93,12 @@ Usage:
                                                      arguments, e.g. snowglobe vm sandbox-check
   snowglobe warm <dir> <reads.json ...>              add the files runs recorded (run
                                                      --record-reads) to the site's warm pack
+  snowglobe learn <dir | image | site>... -o FILE   make an extender (or add to it): what the JIT
+                  [--programs DIR] [--run CMD]...    compiled running training programs, for sites
+                  [--kernel none] [--builder B]      built with --extender FILE to compile at once.
+                                                     Programs are the executable files of the
+                                                     source's learn/ directory (or DIR), each run in
+                                                     a machine of its own, and --run's commands
   snowglobe run [dir | url] [--name N] [--detach]    run a built site, sandboxed: in a container
                 [--runtime docker|native]            (docker, the default) or natively with no
                                                      Docker (native: snowglobe-vm sandboxes itself;
@@ -110,7 +117,11 @@ Usage:
                                                      --tunnel [HOST:]PORT=URL replaces the site's
                                                      tunnels (a local proxy, say); --allow-private
                                                      lets the guest reach this machine's services
-                                                     --jit on|off over the site's own choice
+                                                     --extender FILE|URL
+                  what earlier runs of the image's programs taught the JIT (snowglobe learn), for
+                  the page and native runs to compile the same code whole at once. Of another
+                  build of a program, it does nothing. Repeatable
+  --jit on|off over the site's own choice
                                                      --cpus N for a site with no kernel: its
                                                      threads on N CPUs at once (default: as many
                                                      as it was built on)
@@ -380,6 +391,7 @@ An image can carry its own settings as labels, which flags override:
         snowglobe.exercise='["h Enum.map", "Task.async(fn -> 1 end)"]'
   LABEL snowglobe.network="fetch" snowglobe.cpus="2" snowglobe.build-cpus="2"
   LABEL snowglobe.jit="off" snowglobe.kernel="none"
+  LABEL snowglobe.extender='["/usr/share/python.ext"]'   (paths in the image)
   LABEL snowglobe.tunnels='["db.internal:5432=wss://db-proxy.example.com/"]'
   LABEL snowglobe.agent="true" snowglobe.agent-exposed-to='["https://agent.example"]'
 
@@ -439,6 +451,8 @@ func run(args []string) int { //nolint:gocyclo // one case per subcommand: a fla
 		err = runBundle(args[1:])
 	case "warm":
 		err = runWarm(args[1:])
+	case "learn":
+		err = runLearn(args[1:])
 	case "exec":
 		if len(args) < 3 {
 			err = errors.New("exec takes an instance name and a command")
@@ -565,6 +579,7 @@ func runBuild(args []string) error {
 	fs.StringVar(&o.Title, "title", "", "")
 	fs.IntVar(&o.Memory, "memory", 0, "")
 	fs.StringVar(&o.Warm, "warm", "", "")
+	fs.Func("extender", "", func(v string) error { o.Extenders = append(o.Extenders, v); return nil })
 	fs.Func("exercise", "", func(v string) error { o.Exercise = append(o.Exercise, v); return nil })
 	fs.Func("build-arg", "", func(v string) error { o.BuildArgs = append(o.BuildArgs, v); return nil })
 	fs.StringVar(&o.Network, "network", "", "")
@@ -770,6 +785,29 @@ func runWarm(args []string) error {
 	fmt.Printf("Recorded %d files: %d new in the warm pack, now %d files, %.1f MB\n",
 		s.Recorded, s.Added, s.Files, float64(s.Bytes)/(1<<20))
 	return nil
+}
+
+// runLearn makes an extender of what training programs, on the sites of images, compile.
+func runLearn(args []string) error {
+	fs := flag.NewFlagSet("learn", flag.ContinueOnError)
+	o := learn.Options{Version: version, Build: build.Options{Compress: "fast"}}
+	fs.StringVar(&o.Out, "o", "", "")
+	fs.StringVar(&o.Name, "name", "", "")
+	fs.StringVar(&o.Programs, "programs", "", "")
+	fs.Func("run", "", func(v string) error { o.Run = append(o.Run, v); return nil })
+	fs.StringVar(&o.Build.Kernel, "kernel", "", "")
+	fs.StringVar(&o.Build.Builder, "builder", os.Getenv("SNOWGLOBE_BUILDER"), "")
+	var err error
+	if o.Sources, err = parse(fs, args); err != nil {
+		return err
+	}
+	if o.Out == "" || len(o.Sources) == 0 {
+		return usageError{errors.New("learn takes what to learn from (Dockerfile directories, images, built sites, extenders), and -o FILE for the extender"), "learn"}
+	}
+	if o.VM, err = native.VM(version, tools.NativeSource(version)); err != nil {
+		return err
+	}
+	return learn.Learn(o)
 }
 
 func runPool(args []string) error {

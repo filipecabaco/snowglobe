@@ -33,6 +33,7 @@
     if (o.network) r.network = { ...o.network, tls: at(o.network.tls) };
     if (o.warm) r.warm = at(o.warm);
     if (o.jit_profile) r.jit_profile = at(o.jit_profile);
+    if (o.extenders) r.extenders = o.extenders.map(at);
     return r;
   }
 
