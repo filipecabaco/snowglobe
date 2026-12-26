@@ -1,6 +1,6 @@
 ---
 name: snowglobe-build
-description: Use when running `snowglobe build`, writing a Dockerfile for snowglobe, or setting `LABEL snowglobe.*` (ready, exercise, memory, cpus, network, tunnels, agent). Covers producing a site and what is in it; running it is snowglobe-run, networking is snowglobe-networking.
+description: Use when running `snowglobe build`, writing a Dockerfile for snowglobe, or setting `LABEL snowglobe.*` (ready, exercise, memory, cpus, network, tunnels, agent). Covers producing a site and what is in it; running it is snowglobe-run, making it faster is snowglobe-tuning, networking is snowglobe-networking.
 ---
 
 # Building a site
@@ -20,10 +20,10 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 |---|---|---|
 | `--cmd CMD` | | Program to run (default: image ENTRYPOINT + CMD). Drops the image's ready and exercise labels. |
 | `--ready TEXT` | `snowglobe.ready` | Console text that means "snapshot now". Default: 5 s of quiet. |
-| `--exercise CMD` (repeat) | `snowglobe.exercise` (JSON array) | Commands typed after the snapshot; files they read are preloaded. |
+| `--exercise CMD` (repeat) | `snowglobe.exercise` (JSON array) | Commands typed after the snapshot; files they read are preloaded and, on one CPU, the code they run is compiled at the start. |
 | `--warm REGEX` | `snowglobe.warm` | Extra guest paths to preload. |
-| `--extender FILE\|URL` (repeat) | `snowglobe.extender` (JSON array of image paths) | What earlier runs of the same programs compiled (`snowglobe learn`): faster, same results. |
-| `--machine JSON` | `snowglobe.machine` | armless's options for the speed of the page's machine, e.g. `{"jit_threshold":8192}`. Leave it out unless measured: the defaults suit nearly every site. |
+| `--extender FILE\|URL` (repeat) | `snowglobe.extender` (JSON array of image paths) | What earlier runs of the same programs compiled (`snowglobe learn`): faster, same results. See snowglobe-tuning. |
+| `--machine JSON` | `snowglobe.machine` | armless's options for the speed of the page's machine, e.g. `{"jit_threshold":8192}`. Leave it out unless measured: see snowglobe-tuning. |
 | `--title TEXT` | `snowglobe.title` | Page title. |
 | `--memory MB` | `snowglobe.memory` | Guest RAM, default 512. |
 | `--cpus N` | `snowglobe.cpus` | 1 to 8, default 1. |

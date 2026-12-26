@@ -1,6 +1,6 @@
 ---
 name: snowglobe-agents
-description: Use when an agent drives snowglobe machines: `snowglobe mcp <site|url>`, `snowglobe mcp --daemon`, `snowglobe sh` as a sandbox, `--agent` sites, the /agent/ page and its WebMCP tools (run_command, write_files, run_sql, open_preview, preview_snapshot, preview_interact), awake limit, building a React app on Supabase.
+description: 'Use when an agent drives snowglobe machines: `snowglobe mcp <site|url>`, `snowglobe mcp --daemon`, `snowglobe sh` as a sandbox, `--agent` sites, the /agent/ page and its WebMCP tools (run_command, write_files, run_sql, open_preview, preview_snapshot, preview_interact), awake limit, building a React app on Supabase.'
 ---
 
 # Agents
