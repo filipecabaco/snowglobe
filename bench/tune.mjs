@@ -48,7 +48,10 @@ const SETTINGS = {
   jit_merge: [false],
   jit_refresh: [true],
   jit_compact: [false],
+  jit_simd: [false],
+  long_runs: [false],
   large_tlb: [false],
+  write_filter: [false],
 };
 
 const run = JSON.parse(await readFile(path.join(site, "run.json"), "utf8"));

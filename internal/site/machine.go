@@ -23,7 +23,12 @@ type MachineOptions struct {
 	JITHints       *bool `json:"jit_hints,omitempty"`
 	JITCompact     *bool `json:"jit_compact,omitempty"`
 	JITLargeTables *bool `json:"jit_large_tables,omitempty"`
+	JITSIMD        *bool `json:"jit_simd,omitempty"`
+	JITSqrt        *bool `json:"jit_sqrt,omitempty"`
+	JITSMPStores   *bool `json:"jit_smp_stores,omitempty"`
+	LongRuns       *bool `json:"long_runs,omitempty"`
 	LargeTLB       *bool `json:"large_tlb,omitempty"`
+	WriteFilter    *bool `json:"write_filter,omitempty"`
 	LowMemory      *bool `json:"low_memory,omitempty"`
 }
 

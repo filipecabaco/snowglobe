@@ -7,7 +7,8 @@ import (
 )
 
 func TestParseMachineOptions(t *testing.T) {
-	for _, same := range []string{`{"jit_threshold":8192}`, `{"jit_link":"loop","large_tlb":false}`, `{"jit_link":false,"jit_merge":true}`} {
+	for _, same := range []string{`{"jit_threshold":8192}`, `{"jit_link":"loop","large_tlb":false}`, `{"jit_link":false,"jit_merge":true}`,
+		`{"jit_simd":false,"jit_sqrt":false,"jit_smp_stores":false,"long_runs":false,"write_filter":false}`} {
 		m, err := ParseMachineOptions(same)
 		if err != nil {
 			t.Fatalf("%s: %v", same, err)

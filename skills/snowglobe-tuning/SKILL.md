@@ -48,7 +48,7 @@ snowglobe build ./my-app --machine '{"jit_threshold":8192}'
 # or in the Dockerfile: LABEL snowglobe.machine='{"jit_threshold":8192}'
 ```
 
-They change the speed of the page's machine and never what the guest computes; natively they do nothing. An unknown option fails the build. `jit_threshold`, `jit_link` (`"loop"` or `false`), and on or off: `jit_merge`, `jit_refresh`, `jit_hints`, `jit_compact`, `jit_large_tables`, `large_tlb`, `low_memory`. Only the first is likely to gain anything; the others are on where they help, and are there to compare with or to work around a browser.
+They change the speed of the page's machine and never what the guest computes; natively they do nothing. An unknown option fails the build. `jit_threshold`, `jit_link` (`"loop"` or `false`), and on or off: `jit_merge`, `jit_refresh`, `jit_hints`, `jit_compact`, `jit_large_tables`, `jit_simd`, `jit_sqrt`, `jit_smp_stores`, `long_runs`, `large_tlb`, `write_filter`, `low_memory`. Only the first is likely to gain anything; the others are on where they help, and are there to compare with or to work around a browser.
 
 Let the tuner choose, on a build **without** `--machine` and with exercises that take a second or more in all:
 
