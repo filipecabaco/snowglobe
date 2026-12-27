@@ -8,7 +8,7 @@ description: Use when a snowglobe site is slow in the browser or someone asks to
 Measure first, change one thing, measure again. In the order it pays:
 
 1. **A current snowglobe.** Each release brings a newer armless, and a site keeps the one it was built with: rebuild it. (0.33 to 0.34 took a Python site's commands from 6.2 s to 3.9 s.)
-2. **Exercises like what visitors do.** They decide which files are preloaded and, on one CPU, which code is compiled at the start.
+2. **Exercises like what visitors do.** They decide which files are preloaded and which code is compiled at the start.
 3. **An extender**, for code the exercises don't reach.
 4. **`--machine` options, last.** Tuned on two sites they gained 4% and nothing. Don't promise more.
 
@@ -48,7 +48,7 @@ snowglobe build ./my-app --machine '{"jit_threshold":8192}'
 # or in the Dockerfile: LABEL snowglobe.machine='{"jit_threshold":8192}'
 ```
 
-They change the speed of the page's machine and never what the guest computes; natively they do nothing. An unknown option fails the build. `jit_threshold`, `jit_link` (`"loop"` or `false`), and on or off: `jit_merge`, `jit_refresh`, `jit_hints`, `jit_compact`, `jit_large_tables`, `large_tlb`, `low_memory`. Only the first is likely to gain anything; the others are on where they help, and are there to compare with or to work around a browser.
+They change the speed of the page's machine and never what the guest computes; natively they do nothing. An unknown option fails the build. `jit_threshold`, `jit_link` (`"loop"` or `false`), and on or off: `jit_merge`, `jit_refresh`, `jit_hints`, `jit_compact`, `jit_large_tables`, `jit_simd`, `jit_sqrt`, `jit_smp_stores`, `long_runs`, `large_tlb`, `write_filter`, `low_memory`. Only the first is likely to gain anything; the others are on where they help, and are there to compare with or to work around a browser.
 
 Let the tuner choose, on a build **without** `--machine` and with exercises that take a second or more in all:
 

@@ -21,8 +21,8 @@ WORKDIR /tools
 
 # The browser runtime, pinned and integrity-checked: armless (armless.js, armless.wasm,
 # armless-smp.wasm, armless-gpu.js) from its release, and xterm.js from npm
-ADD --checksum=sha256:306e8f64e3eedcfea031d0d8c8cba8ac3327d5a1e13c89c971b237e3eba0f3a7 \
-    https://github.com/filipecabaco/armless/releases/download/armless-v0.39.1/armless-web.tar.gz /tmp/armless-web.tar.gz
+ADD --checksum=sha256:ec8e44a75e38155c614a83fbb869b93fed49280d65bb4b6d593fc268aa4bf387 \
+    https://github.com/filipecabaco/armless/releases/download/armless-v0.40.0/armless-web.tar.gz /tmp/armless-web.tar.gz
 ADD --checksum=sha256:908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6 \
     https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz /tmp/xterm.tgz
 ADD --checksum=sha256:26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0 \
