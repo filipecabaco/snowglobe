@@ -8,7 +8,7 @@ description: Use when a snowglobe site is slow in the browser or someone asks to
 Measure first, change one thing, measure again. In the order it pays:
 
 1. **A current snowglobe.** Each release brings a newer armless, and a site keeps the one it was built with: rebuild it. (0.33 to 0.34 took a Python site's commands from 6.2 s to 3.9 s.)
-2. **Exercises like what visitors do.** They decide which files are preloaded and, on one CPU, which code is compiled at the start.
+2. **Exercises like what visitors do.** They decide which files are preloaded and which code is compiled at the start.
 3. **An extender**, for code the exercises don't reach.
 4. **`--machine` options, last.** Tuned on two sites they gained 4% and nothing. Don't promise more.
 
