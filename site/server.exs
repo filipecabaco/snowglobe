@@ -72,7 +72,7 @@ end
 
 defmodule Site do
   # Where the site is: canonical addresses, share cards and the install command need absolute URLs
-  @site "https://filipecabaco.github.io/snowglobe"
+  @site "https://snowglobe.build"
 
   # The docs, in the order of their contents: {slug, title in the contents, page title, description}
   @docs [
@@ -80,6 +80,8 @@ defmodule Site do
      "How to use snowglobe: package a Docker image into a static site that runs it in the browser, run it headlessly or as one executable, and drive it from agents and programs."},
     {"building", "Building a site", "Building a site",
      "Build a site from a Dockerfile: labels and flags, when the snapshot is taken, exercises and the warm pack, CPUs and memory, building without Docker, pooling and installable sites."},
+    {"speed", "Making it fast", "Making it fast",
+     "Make a snowglobe site faster in the browser: exercises, the JIT profile, extenders, armless's speed options, and how to measure."},
     {"networking", "Networking", "Networking",
      "Give a snowglobe guest a network: HTTP, HTTPS and WebSockets through the browser, tunnels for other TCP, credentials, egress outside a browser, and links between machines."},
     {"running", "Running outside a browser", "Running outside a browser",

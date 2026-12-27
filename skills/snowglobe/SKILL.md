@@ -30,7 +30,7 @@ The CLI and daemon are the main way to work. The browser pages are one more plac
 ## Happy path
 
 ```sh
-curl -fsSL https://filipecabaco.github.io/snowglobe/install.sh | sh   # or a release binary
+curl -fsSL https://snowglobe.build/install.sh | sh   # or a release binary
 snowglobe build ./my-app --out dist/my-app        # Dockerfile directory, or an image reference
 snowglobe serve dist/my-app                       # preview in a browser
 snowglobe run dist/my-app --runtime native        # a session; ctrl-] quits
@@ -49,4 +49,4 @@ snowglobe daemon stop
 - Pass `snowglobe sh` its command as one quoted argument.
 - Check any flag with `snowglobe --help` before relying on it.
 
-More: https://filipecabaco.github.io/snowglobe/docs/ and https://filipecabaco.github.io/snowglobe/llms.txt
+More: https://snowglobe.build/docs/ and https://snowglobe.build/llms.txt

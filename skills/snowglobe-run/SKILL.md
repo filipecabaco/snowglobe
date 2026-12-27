@@ -64,6 +64,6 @@ snowglobe snapshot ls; snowglobe snapshot rm ready
 
 - Instances start fresh from the site's snapshot; native instances of one site share its memory image copy-on-write (a restore takes milliseconds).
 - A machine keeps what it writes until stopped. Save it to keep it past that.
-- In a browser tab, saves are local (browser storage, a `.snowglobe` backup file, or a folder), tied to the exact site build; backups are unencrypted. See https://filipecabaco.github.io/snowglobe/docs/saving/.
+- In a browser tab, saves are local (browser storage, a `.snowglobe` backup file, or a folder), tied to the exact site build; backups are unencrypted. See https://snowglobe.build/docs/saving/.
 
-More: https://filipecabaco.github.io/snowglobe/docs/running/ and https://filipecabaco.github.io/snowglobe/docs/orchestration/
+More: https://snowglobe.build/docs/running/ and https://snowglobe.build/docs/orchestration/

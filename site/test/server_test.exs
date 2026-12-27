@@ -75,7 +75,7 @@ defmodule SiteServerTest do
     end
 
     assert body =~ ~s(href="/docs/building/" aria-current="page")
-    assert body =~ ~s(<a class="next" href="/docs/networking/">)
+    assert body =~ ~s(<a class="next" href="/docs/speed/">)
     assert body =~ ~s(<a class="prev" href="/docs/">)
   end
 

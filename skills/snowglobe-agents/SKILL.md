@@ -10,7 +10,7 @@ Two ways in, same machines. The CLI and daemon are the primary one.
 ## MCP servers (native, over stdio)
 
 ```sh
-claude mcp add sandbox -- snowglobe mcp https://filipecabaco.github.io/snowglobe/python/
+claude mcp add sandbox -- snowglobe mcp https://snowglobe.build/python/
 claude mcp add snowglobe -- snowglobe mcp --daemon
 ```
 
@@ -20,7 +20,7 @@ claude mcp add snowglobe -- snowglobe mcp --daemon
 
 ## The agent page, `/agent/` (the same machines in a browser tab)
 
-https://filipecabaco.github.io/snowglobe/agent/ holds every `--agent` site of a deployment, each a Linux machine in its own Web Worker. Nothing runs on a server; the page has no AI of its own.
+https://snowglobe.build/agent/ holds every `--agent` site of a deployment, each a Linux machine in its own Web Worker. Nothing runs on a server; the page has no AI of its own.
 
 ```sh
 snowglobe build examples/duckdb --agent --out dist/duckdb   # or LABEL snowglobe.agent="true"
@@ -70,4 +70,4 @@ Exact current names and schemas live in `internal/site/agent-webmcp.js`; the pag
 - Only a suspended machine's state survives a reload. Awake work since the last suspend is lost.
 - The page refuses to run inside another page's frame and needs the network.
 
-More: https://filipecabaco.github.io/snowglobe/docs/agents/ and the "The agent page" section of https://filipecabaco.github.io/snowglobe/llms.txt
+More: https://snowglobe.build/docs/agents/ and the "The agent page" section of https://snowglobe.build/llms.txt

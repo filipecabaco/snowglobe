@@ -69,4 +69,4 @@ LABEL snowglobe.title="Python" snowglobe.ready=">>> " \
 | `snowglobe learn <dir \| image> -o FILE` | Make an extender for `build --extender`: runs the executable files of `<dir>/learn/` (or `--programs DIR`, `--run CMD`) and keeps what the JIT compiled. |
 | `snowglobe agent-pages <dir>` | See snowglobe-agents. |
 
-More: https://filipecabaco.github.io/snowglobe/docs/building/ and the "Build flags" section of https://filipecabaco.github.io/snowglobe/llms.txt
+More: https://snowglobe.build/docs/building/ and the "Build flags" section of https://snowglobe.build/llms.txt
