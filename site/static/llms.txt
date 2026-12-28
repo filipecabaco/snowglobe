@@ -8,16 +8,16 @@
 > guests must be arm64 Alpine images (FROM alpine, built for arm64, or FROM arm64v8/alpine) and
 > run slower than native.
 
-Live demos: https://filipecabaco.github.io/snowglobe/ (Supabase, Elixir IEx, PostgreSQL,
+Live demos: https://snowglobe.build/ (Supabase, Elixir IEx, PostgreSQL,
 Elixir + Postgres, Python + Rich, TypeScript + Zod, Go + Bubble Tea, Rust + clap, Java + Gson,
-curl + jq, DuckDB). Docs: https://filipecabaco.github.io/snowglobe/docs/ (guides and the full CLI
+curl + jq, DuckDB). Docs: https://snowglobe.build/docs/ (guides and the full CLI
 reference). Source: https://github.com/filipecabaco/snowglobe
 Skills for coding agents, one per task: `npx skills add filipecabaco/snowglobe`.
 
 Install: a release binary (Linux x86-64 or arm64, macOS on Apple silicon; one file that carries
 its own snowglobe-vm, unpacked into the cache on first native use) from
 https://github.com/filipecabaco/snowglobe/releases, or
-`curl -fsSL https://filipecabaco.github.io/snowglobe/install.sh | sh` (checks the release's
+`curl -fsSL https://snowglobe.build/install.sh | sh` (checks the release's
 SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DIR`), or
 `go install github.com/filipecabaco/snowglobe/cmd/snowglobe@latest`.
 
@@ -44,7 +44,7 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
   Landlock and seccomp on Linux, Seatbelt on macOS. In a terminal it is an interactive session
   (ctrl-] quits); with stdin piped, each line is typed in as a command and the output printed as
   plain text. The site can be a directory, a tarball, a tarball URL, or a deployed site's URL
-  (e.g. https://filipecabaco.github.io/snowglobe/python/), fetched into a local cache first.
+  (e.g. https://snowglobe.build/python/), fetched into a local cache first.
   Native instances of one site share its snapshot's memory: the first writes it to an image in
   the cache (`ram/`, one per snapshot, named by its hash) and every instance maps it
   copy-on-write, so pages no instance writes are held once and a restore takes a few
@@ -74,7 +74,7 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - `snowglobe mcp <site | url> [--name N] [--keep] [--log-dir DIR]` serves a site to an agent as an
   MCP server over stdio: an isolated Linux machine with `run_command` (with `timeout_seconds`),
   `write_file` and `read_file`. No Docker, KVM or privileges. Example:
-  `claude mcp add sandbox -- snowglobe mcp https://filipecabaco.github.io/snowglobe/python/`
+  `claude mcp add sandbox -- snowglobe mcp https://snowglobe.build/python/`
 - `snowglobe mcp --daemon` serves the daemon to an agent over MCP (stdio): `status`,
   `list_templates`, `add_template`, `remove_template`, `list_machines`, `up`, `stop_machine`,
   `run_command` (on a `machine`, a fresh fork of a `template`, or a `service`'s replica),
@@ -307,6 +307,8 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - `--extender FILE|URL` (repeatable) / `snowglobe.extender` (JSON array of paths in the image): what earlier
   runs of the image's programs compiled (`snowglobe learn`), so the JIT compiles them whole at once. Only for
   the same build of a program; a hint, never a different result.
+- The exercises also make the site's JIT profile (`system/jit-profile.bin`): the code they ran, which the page
+  compiles as it starts, on every CPU. Exercises like what visitors do are what makes a site faster first.
 - `--machine JSON` / `snowglobe.machine`: armless's options for the speed of the page's machine, e.g.
   `{"jit_threshold":8192}`. The defaults suit nearly every site; it doesn't apply natively.
 - `--network fetch` / `snowglobe.network`: give the guest a network (default `none`).
@@ -340,7 +342,7 @@ Example Dockerfile labels:
 
 ## The agent page (`/agent/`)
 
-One page for agents, with every agent runtime of the site in it: https://filipecabaco.github.io/snowglobe/agent/
+One page for agents, with every agent runtime of the site in it: https://snowglobe.build/agent/
 Each runtime is a Linux machine (arm64) that runs in the tab, in a Web Worker of its own; nothing
 runs on a server, and the page is static files. Its headline is a studio laid out as AI app
 builders are: an agent builds a React app on Supabase in `web`, and the person sees it live in the
@@ -475,7 +477,7 @@ runs because of the address.
 
 A server in a machine, seen in the page, over HTTP/1.1, plus the WebSockets a page in the preview opens (up to 32). Its address is
 
-    <preview_base><runtime>/<port>/<path>      preview_base: https://filipecabaco.github.io/snowglobe/agent/preview/
+    <preview_base><runtime>/<port>/<path>      preview_base: https://snowglobe.build/agent/preview/
 
 The page's service worker hands each request under it to the agent page, which opens a TCP
 connection to `<port>` on the machine's network address, writes the request (Connection: close),
@@ -603,7 +605,7 @@ on the landing page, not on the agent page.
 
 ## The fleet page (`/fleet/`)
 
-A `snowglobe.toml` run in one tab, on the agent page's machines: https://filipecabaco.github.io/snowglobe/fleet/
+A `snowglobe.toml` run in one tab, on the agent page's machines: https://snowglobe.build/fleet/
 The file is read in the browser (`fleet.js`) into steps: a snapshot's `run` commands and `ready` check, a `[links.*]` entry,
 a `[machines.*]` wake, a `[services.*]` opened in a frame; each has its own Run, or Run all, and Stop ends the run, closes the
 frame, clears the links and sends the machines back to their image. The page draws the machines and links as a graph and

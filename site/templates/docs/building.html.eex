@@ -46,8 +46,9 @@ LABEL snowglobe.title="Python in the browser" \
               seconds and records what its services read.</li>
             <li><strong>Exercise reads:</strong> then it types each <code>--exercise</code>
               command into the app and records what it reads. These are the files a visitor's first commands
-              would otherwise wait for. A command is done once the app prints its prompt again and goes
-              quiet.</li>
+              would otherwise wait for. The build also keeps which code they ran, and the page compiles that code
+              as it starts instead of once it gets hot. A command is done once the app prints its prompt again and
+              goes quiet.</li>
             <li><strong>Pattern:</strong> anything matching <code>--warm REGEX</code>, for files no exercise
               touches, after the rest.</li>
           </ul>
@@ -69,6 +70,7 @@ npm test                                    <span class="dim"># anything that ta
 snowglobe stop api &amp;&amp; snowglobe warm dist api-reads.json</pre>
 
           <h2 class="h3" id="extenders">Extenders</h2>
+          <p>For code the exercises don't reach. <a href="../speed/">Making it fast</a> has what to try before.</p>
           <p>A page interprets code until it gets hot, then compiles it. An extender says from the start which code
             of a program is worth compiling together, learned from earlier runs of it. Put programs that use what
             the image runs in a <code>learn/</code> directory beside its Dockerfile, as executable files (a script

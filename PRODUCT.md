@@ -44,7 +44,7 @@ shell, not a subset runtime: the real program built from a Dockerfile.
 - Each demo build emits measured data: `warm-report.json` (files read by phase) and the snapshot.
 - Demos: Supabase (the CLI's native stack and a notes app on it), Elixir IEx (plain IEx from Alpine packages), PostgreSQL (psql against a Postgres 18 server), Elixir + Postgres (Ecto/Postgrex, PostgreSQL 18 in the guest), Python + Rich, TypeScript + Zod (tsx), Go + Bubble Tea
   (Game of Life), Rust + clap (jtab), Java + Gson (jshell, OpenJDK 21), curl + jq (a shell, network on).
-- Repository: https://github.com/filipecabaco/snowglobe. Site: https://filipecabaco.github.io/snowglobe/
+- Repository: https://github.com/filipecabaco/snowglobe. Site: https://snowglobe.build/
 
 ## Capabilities and Constraints
 

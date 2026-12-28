@@ -10,7 +10,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="snowglobe">
   <meta property="og:title" content="snowglobe: real programs, sandboxed in your browser">
-  <meta property="og:description" content="Run a Docker image in a browser tab, with no Docker and no server. Twelve live runs, from the Supabase stack to Ollama on your GPU.">
+  <meta property="og:description" content="Run a Docker image in a browser tab, with no Docker and no server. Fourteen live runs, from the Supabase stack to Ollama on your GPU.">
   <meta property="og:url" content="<%= @site %>/">
   <meta property="og:image" content="<%= @site %>/og.png">
   <meta property="og:image:width" content="1200">
@@ -18,10 +18,10 @@
   <meta property="og:image:alt" content="snowglobe: real programs, sandboxed in your browser, with a terminal showing Postgres, curl and jq output recorded at build">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="snowglobe: real programs, sandboxed in your browser">
-  <meta name="twitter:description" content="Run a Docker image in a browser tab, with no Docker and no server. Twelve live runs.">
+  <meta name="twitter:description" content="Run a Docker image in a browser tab, with no Docker and no server. Fourteen live runs.">
   <meta name="twitter:image" content="<%= @site %>/og.png">
   <meta name="twitter:image:alt" content="snowglobe: real programs, sandboxed in your browser">
-  <meta name="description" content="Twelve real programs running on Linux in your browser, each packaged from a Dockerfile. No Docker to install, no server.">
+  <meta name="description" content="Fourteen real programs running on Linux in your browser, each packaged from a Dockerfile. No Docker to install, no server.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230d0d0d'/%3E%3Ccircle cx='8' cy='8' r='3.2' fill='%23d6300c'/%3E%3C/svg%3E">
   <link rel="preload" href="fonts/Switzer-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="xterm/xterm.css">
@@ -251,7 +251,7 @@ $ go install github.com/filipecabaco/snowglobe/cmd/snowglobe@latest</pre></div>
               <div>
                 <p>Any arm64 Alpine image works. Its <code>CMD</code>, <code>ENV</code> and <code>WORKDIR</code> are what the
                   visitor's terminal gets. Labels say when the program is ready, and which commands to exercise
-                  so their files are preloaded. The Python run's Dockerfile, exercise list shortened:</p>
+                  so their files are preloaded and their code is compiled at the start. The Python run's Dockerfile, exercise list shortened:</p>
 <pre><span class="dim"># examples/python/Dockerfile</span>
 FROM alpine:3.24.2
 RUN apk add --no-cache python3 &amp;&amp; \
@@ -302,7 +302,7 @@ dist/python is ready to deploy.</pre>
               <h3>Ship</h3>
               <div>
                 <p>Preview it locally, then put the folder on any static host. Make it an app people can install and
-                  run offline, and let several runs on one host share one blob store. This site is GitHub Pages, built
+                  run offline, and let several runs on one host share one blob store. This site is built
                   by a workflow running the same commands; every run on it is installable, and each one shares to X
                   as a post that boots it.</p>
 <pre><span class="dim"># preview at http://localhost:8000</span>

@@ -69,4 +69,4 @@ If it finds one: add the label, rebuild, open the page in Safari and Firefox too
 - Rebuild both sides. A new `armless.wasm` under an old snapshot is not what visitors will get.
 - Report medians with their range and the number of runs, and say so when they overlap.
 
-More: https://filipecabaco.github.io/snowglobe/docs/building/#extenders, the "Benchmarks" section of the README, and armless's own skill for its options and code, https://github.com/filipecabaco/armless/tree/main/skills/armless-performance
+More: https://snowglobe.build/docs/speed/, the "Benchmarks" section of the README, and armless's own skill for its options and code, https://github.com/filipecabaco/armless/tree/main/skills/armless-performance

@@ -9,25 +9,25 @@ taken once your app was ready.
 - **Skip the local Docker setup.** The same image runs from the command line with nothing else installed.
 - **Give agents a safe place to work.** Machines are sandboxed and reach nothing unless you allow it.
 - **One format everywhere.** The same site and the same `snowglobe.toml` fleet file run in a tab, natively and hosted.
-- **Host an existing frontend in your browser.** [App Host](https://filipecabaco.github.io/snowglobe/apphost/)
+- **Host an existing frontend in your browser.** [App Host](https://snowglobe.build/apphost/)
   shares a local folder, detects its setup, and builds and previews it in a browser VM. Start with
   static sites, React, Svelte, and Vue frontends; see [supported setups and development](docs/development.md).
 
 The catch: guests are 64-bit ARM Alpine images, emulated by [armless](https://github.com/filipecabaco/armless)
 (ARM compiled to WebAssembly), so they run slower than native.
 
-**[▶ Try the demos](https://filipecabaco.github.io/snowglobe/)**: [Conduit + Supabase](examples/conduit/) (a blogging app and its backend in one VM), Supabase (its native stack and a small app on it), Elixir IEx, PostgreSQL, Elixir + Postgres, Python + Rich, TypeScript + Zod,
+**[▶ Try the demos](https://snowglobe.build/)**: [Conduit + Supabase](examples/conduit/) (a blogging app and its backend in one VM), Supabase (its native stack and a small app on it), Elixir IEx, PostgreSQL, Elixir + Postgres, Python + Rich, TypeScript + Zod,
 Go + Bubble Tea, Rust + clap, Java + Gson, and curl + jq (plain Alpine tools, online through your browser), each a small
 project in [`examples/`](examples) running in the browser.
 
-**[📖 Read the docs](https://filipecabaco.github.io/snowglobe/docs/)**: getting started, building,
+**[📖 Read the docs](https://snowglobe.build/docs/)**: getting started, building,
 networking, running headlessly, driving it from agents and programs, isolation, and the CLI
 reference.
 
 [![CI and site](https://github.com/filipecabaco/snowglobe/actions/workflows/pages.yml/badge.svg)](https://github.com/filipecabaco/snowglobe/actions/workflows/pages.yml)
 
 ```sh
-curl -fsSL https://filipecabaco.github.io/snowglobe/install.sh | sh   # or: go install github.com/filipecabaco/snowglobe/cmd/snowglobe@latest
+curl -fsSL https://snowglobe.build/install.sh | sh   # or: go install github.com/filipecabaco/snowglobe/cmd/snowglobe@latest
 snowglobe build ./my-app          # a directory with a Dockerfile, or any image reference
 snowglobe serve dist              # preview at http://localhost:8000, then deploy dist/ anywhere
 snowglobe run dist                # or run it in your terminal, sandboxed
@@ -40,28 +40,28 @@ snowglobe run dist                # or run it in your terminal, sandboxed
 ## Documentation
 
 The docs live on the site, written for people using snowglobe:
-[filipecabaco.github.io/snowglobe/docs](https://filipecabaco.github.io/snowglobe/docs/)
+[snowglobe.build/docs](https://snowglobe.build/docs/)
 (source: one template per page under [`site/templates/docs/`](site/templates/docs/), inside the
 docs' frame, [`site/templates/docs.html.eex`](site/templates/docs.html.eex)).
 
-- [Getting started](https://filipecabaco.github.io/snowglobe/docs/): what you need, install, your first site
-- [Building a site](https://filipecabaco.github.io/snowglobe/docs/building/): labels and flags, readiness, exercises and the warm pack, CPUs, building without Docker
-- [Networking](https://filipecabaco.github.io/snowglobe/docs/networking/): HTTP(S) and WebSockets through the browser, tunnels for other TCP, credentials
-- [Running outside a browser](https://filipecabaco.github.io/snowglobe/docs/running/): sessions, instances, shared memory, sites from a URL, one executable
-- [For agents and programs](https://filipecabaco.github.io/snowglobe/docs/agents/): `sh`, `cp`, forks, MCP, limits and logs
-- [Orchestration](https://filipecabaco.github.io/snowglobe/docs/orchestration/): `snowglobe ui`, the daemon, fire-and-forget runs, templates and machines, snapshots, services and scale to zero, health checks and healing (services, machines and templates, changed in place), supervisors, ports, limits, events and top, fleets (also at /fleet/ in a browser tab)
-- [Isolation](https://filipecabaco.github.io/snowglobe/docs/isolation/): what each of the browser, native and Docker guards against, and how shared memory stays private
-- [CLI reference](https://filipecabaco.github.io/snowglobe/docs/reference/): every command, flag, label and environment variable
+- [Getting started](https://snowglobe.build/docs/): what you need, install, your first site
+- [Building a site](https://snowglobe.build/docs/building/): labels and flags, readiness, exercises and the warm pack, CPUs, building without Docker
+- [Networking](https://snowglobe.build/docs/networking/): HTTP(S) and WebSockets through the browser, tunnels for other TCP, credentials
+- [Running outside a browser](https://snowglobe.build/docs/running/): sessions, instances, shared memory, sites from a URL, one executable
+- [For agents and programs](https://snowglobe.build/docs/agents/): `sh`, `cp`, forks, MCP, limits and logs
+- [Orchestration](https://snowglobe.build/docs/orchestration/): `snowglobe ui`, the daemon, fire-and-forget runs, templates and machines, snapshots, services and scale to zero, health checks and healing (services, machines and templates, changed in place), supervisors, ports, limits, events and top, fleets (also at /fleet/ in a browser tab)
+- [Isolation](https://snowglobe.build/docs/isolation/): what each of the browser, native and Docker guards against, and how shared memory stays private
+- [CLI reference](https://snowglobe.build/docs/reference/): every command, flag, label and environment variable
 
 For agents, the site also serves a plain-text summary of the CLI at
-[llms.txt](https://filipecabaco.github.io/snowglobe/llms.txt), and coding agents can install
+[llms.txt](https://snowglobe.build/llms.txt), and coding agents can install
 [skills](skills/) for each task (building, running, fleets, networking, making a site faster):
 `npx skills add filipecabaco/snowglobe`.
 
 ## Share a run as a post
 
 Every demo has an X player card at `card/<demo>/` (e.g.
-[filipecabaco.github.io/snowglobe/card/elixir/](https://filipecabaco.github.io/snowglobe/card/elixir/)):
+[snowglobe.build/card/elixir/](https://snowglobe.build/card/elixir/)):
 shared on X, the post itself boots the run in a 480×480 frame, and the link opens the demo page.
 The site renders each card page from [`site/cards.json`](site/cards.json)
 (`site/templates/card.html.eex`), and `elixir assets/cards.exs` writes the poster sources from it, where

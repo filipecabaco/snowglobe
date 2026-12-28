@@ -62,4 +62,4 @@ as = "db.internal"    # name the source uses
 
 UDP; raw TCP in a browser except through a tunnel or link; loopback and private addresses without `--allow-private`; CORS-less servers from a browser.
 
-More: https://filipecabaco.github.io/snowglobe/docs/networking/ and the "Networking" and "The fleet page" sections of https://filipecabaco.github.io/snowglobe/llms.txt
+More: https://snowglobe.build/docs/networking/ and the "Networking" and "The fleet page" sections of https://snowglobe.build/llms.txt

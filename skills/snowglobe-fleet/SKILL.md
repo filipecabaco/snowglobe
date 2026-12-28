@@ -85,7 +85,7 @@ A fleet runs as instances, like `docker compose -p`: templates and snapshots are
 
 ## The same file at /fleet/ (a browser tab)
 
-https://filipecabaco.github.io/snowglobe/fleet/ reads the file in the page and turns it into steps, each with its own Run, or Run all: a snapshot's `run` and `ready`, a link, a machine wake, a service opened in a frame. Stop ends the run and sends the machines back to their image; a graph shows the machines and links. A `run` command can be a multi-line string (three single quotes; heredoc terminators at column 0). Starting a command may take up to 3 minutes (it wakes a sleeping machine); a machine that then stops answering is given up after 30s. Small fleets to try: `examples/fleet/templates/`. A link can load one: `/fleet/#tcp-echo` (a template's file name without `.toml`; `#live-data` is the example).
+https://snowglobe.build/fleet/ reads the file in the page and turns it into steps, each with its own Run, or Run all: a snapshot's `run` and `ready`, a link, a machine wake, a service opened in a frame. Stop ends the run and sends the machines back to their image; a graph shows the machines and links. A `run` command can be a multi-line string (three single quotes; heredoc terminators at column 0). Starting a command may take up to 3 minutes (it wakes a sleeping machine); a machine that then stops answering is given up after 30s. Small fleets to try: `examples/fleet/templates/`. A link can load one: `/fleet/#tcp-echo` (a template's file name without `.toml`; `#live-data` is the example).
 
 | File | In the tab |
 |---|---|
@@ -103,4 +103,4 @@ https://filipecabaco.github.io/snowglobe/fleet/ reads the file in the page and t
 - Link transport in the tab (HTTP on 80/443, raw TCP and WebSockets elsewhere): snowglobe-networking.
 - Natively, none of those limits apply: scale, ttl, egress and modes are enforced by the daemon, and a heal or restart replaces one replica, not a whole site.
 
-More: https://filipecabaco.github.io/snowglobe/docs/orchestration/ and the "Fleets" and "The fleet page" sections of https://filipecabaco.github.io/snowglobe/llms.txt
+More: https://snowglobe.build/docs/orchestration/ and the "Fleets" and "The fleet page" sections of https://snowglobe.build/llms.txt

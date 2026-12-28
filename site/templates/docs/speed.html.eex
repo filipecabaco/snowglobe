@@ -1,0 +1,69 @@
+        <section id="speed" aria-labelledby="speed-title">
+          <h1 class="page-title" id="speed-title">Making it fast</h1>
+          <p class="intro">Read this when a site feels slow in the browser. The guest's CPU is emulated, so it is
+            slower than native; most of what helps is told to the build.</p>
+
+          <h2 class="h3" id="what-pays">What to try, in the order it pays</h2>
+          <ol>
+            <li><strong>Rebuild with the newest snowglobe.</strong> A site keeps the machine it was built with, and
+              newer releases bring faster ones.</li>
+            <li><strong>Exercises like what visitors do.</strong> They decide which files are
+              <a href="../building/#exercises">preloaded</a> and which code is compiled as the page starts.</li>
+            <li><strong><code>--kernel none</code></strong>, if the image runs one program: with no kernel to go through,
+              its system calls cost less and the snapshot is smaller.</li>
+            <li><strong>An <a href="../building/#extenders">extender</a></strong>, for code the exercises don't
+              reach.</li>
+            <li><strong><code>--machine</code> options</strong>, last. Tuned on two sites they gained 4% and
+              nothing.</li>
+          </ol>
+
+          <h2 class="h3" id="profile">Exercises and the JIT profile</h2>
+          <p>The machine interprets code until it gets hot, then compiles it to WebAssembly. The build restores the
+            snapshot, types the exercises and writes down which code they ran, as
+            <code>system/jit-profile.bin</code>. The page compiles that code in the background as soon as the machine
+            runs, on each of its CPUs.</p>
+          <p>So exercise what a visitor does first, the slow parts included: sign up, a search, a query with a join.
+            A command that only prints a version teaches it nothing. Nothing else has to be set, and a profile never
+            changes a result.</p>
+          <pre>LABEL snowglobe.exercise='["notes signup ada@example.com lovelace-1815", \
+  "notes search engine"]'</pre>
+
+          <h2 class="h3" id="slow">What is slow?</h2>
+          <div class="table-wrap">
+            <table class="map">
+              <thead><tr><th scope="col">Slow</th><th scope="col">Look at</th></tr></thead>
+              <tbody>
+                <tr><td>opening the page</td><td>the snapshot and the warm pack: a smaller image, less running before <code>--ready</code></td></tr>
+                <tr><td>a command, the first time</td><td><code>warm-report.json</code>: files fetched on demand. Add the command as an exercise</td></tr>
+                <tr><td>a command, every time</td><td>the guest's computing: the newest snowglobe, an extender, then <code>--machine</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>More <code>--cpus</code> help only programs that use them.</p>
+
+          <h2 class="h3" id="measured">0.34 and 0.35</h2>
+          <p>The Supabase and Java examples, each built on both releases, in Chrome on an Apple M5 Pro. Medians of 5
+            runs, in turns:</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th scope="col">Command</th><th scope="col">0.34.0</th><th scope="col">0.35.0</th></tr></thead>
+              <tbody>
+                <tr><td>Supabase: sign up</td><td>981 ms</td><td>788 ms</td></tr>
+                <tr><td>Supabase: add three notes</td><td>866 ms</td><td>617 ms</td></tr>
+                <tr><td>Supabase: search them three times</td><td>707 ms</td><td>487 ms</td></tr>
+                <tr><td>Java: match 60,000 strings</td><td>1,609 ms</td><td>1,124 ms</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>The Supabase commands are like the site's exercises, so they gain the most from its profile.</p>
+
+          <h2 class="h3" id="measure">Measuring your own</h2>
+          <p>From a checkout of snowglobe, <code>bench/run.mjs</code> times visits and the exercises, and
+            <code>bench/tune.mjs</code> looks for <code>--machine</code> options that help one site:</p>
+          <pre>node bench/run.mjs dist/my-app
+node bench/tune.mjs dist/my-app --only jit_threshold   <span class="dim"># about 20 minutes</span></pre>
+          <p>Compare sites built from the same source, take turns between them, and believe a gain once it shows up
+            again. Coding agents have a skill for this:
+            <code>npx skills add filipecabaco/snowglobe</code>. What the machine itself does for speed is in
+            <a href="https://armless.dev/docs/speed">armless's docs</a>.</p>
+        </section>

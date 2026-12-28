@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs snowglobe from its GitHub release:
 #
-#   curl -fsSL https://filipecabaco.github.io/snowglobe/install.sh | sh
+#   curl -fsSL https://snowglobe.build/install.sh | sh
 #
 # It picks the release for this system (Linux on x86-64 or arm64, macOS on Apple silicon), checks it against the
 # release's SHA256SUMS, and puts the snowglobe binary in ~/.local/bin (no sudo). snowglobe fetches
@@ -98,4 +98,4 @@ case ":$PATH:" in
 esac
 say ""
 say "Next: snowglobe build ./my-app, then snowglobe serve dist"
-say "Docs: https://filipecabaco.github.io/snowglobe/docs/"
+say "Docs: https://snowglobe.build/docs/"

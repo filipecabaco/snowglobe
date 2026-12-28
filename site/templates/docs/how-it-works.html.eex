@@ -1,7 +1,7 @@
         <section id="internals" aria-labelledby="internals-title">
           <h1 class="page-title" id="internals-title">How it works</h1>
           <p class="intro">Read this when you want to know what a build makes, or a build fails. A site is made in
-            five layers:</p>
+            six layers:</p>
           <ol>
             <li><strong>Boot layer.</strong> snowglobe adds a kernel, an initramfs that mounts the root filesystem
               over 9p, and BusyBox's <code>init</code> and <code>getty</code> with a terminal running your command, as
@@ -16,6 +16,9 @@
               <code>snowglobe up</code> or per service replica, each sharing what it doesn't write.</li>
             <li><strong>Warm pack.</strong> The files a restored machine reads (left to settle, then exercised) are
               bundled into one download, in the order it first read them, which the page streams in the background.</li>
+            <li><strong>JIT profile.</strong> The code the exercises ran is listed with the snapshot, and every CPU of a
+              restored machine compiles it in the background, before a visitor's first command needs it
+              (<a href="../speed/">making it fast</a>).</li>
           </ol>
 
           <h2 class="h3" id="troubleshooting">When a build goes wrong</h2>
