@@ -55,7 +55,7 @@ func jsonOf(t *testing.T, v any) []byte {
 func flattened(t *testing.T, img *Image) map[string]string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := Flatten(img.Layers, t.TempDir(), &out); err != nil {
+	if err := Flatten(img.Layers, nil, t.TempDir(), &out); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]string{}

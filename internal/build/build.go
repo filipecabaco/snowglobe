@@ -48,9 +48,9 @@ type Options struct {
 	Warm     string
 	Exercise []string
 	Network  string
-	// GPU is "on" or "off": whether the guest may run WebGPU compute on the host's GPU (armless-gpu:
-	// its connections to gpu.internal:7070 are answered with the page's WebGPU, or natively with
-	// wgpu). With no network, the guest gets a device for the GPU's link alone. Empty: the label
+	// GPU is "on" or "off": whether the guest may run compute on the host's GPU (armless-gpu: its
+	// connections to gpu.internal:7070 are answered with the page's WebGPU, or natively with wgpu).
+	// Its programs find it through Vulkan (vulkan.go). With no network, the guest gets a device for the GPU's link alone. Empty: the label
 	// snowglobe.gpu, else off
 	GPU string
 	// GPUMemory is the GPU memory, in MB, the guest's buffers may take (all its connections
@@ -317,9 +317,29 @@ func Run(o Options, version string) error {
 		return err
 	}
 
+	if err := step("Copy the page's runtime", func() error {
+		if nativeBuild {
+			err = tools.FetchSite(out)
+		} else {
+			err = t.CopySite(out)
+		}
+		if err != nil {
+			return err
+		}
+		return tools.OverrideArmless(out)
+	}); err != nil {
+		return err
+	}
+
 	var fs *rootfs.Result
 	if err := step("Convert to a 9p filesystem", func() (err error) {
-		fs, err = flattenRootfs(source, filepath.Join(out, "system"), o.NoChunks)
+		var driver func(has func(string) bool) ([]oci.File, error)
+		if s.GPU {
+			driver = func(has func(string) bool) ([]oci.File, error) {
+				return vulkanDriver(filepath.Join(out, "armless"), has)
+			}
+		}
+		fs, err = flattenRootfs(source, driver, filepath.Join(out, "system"), o.NoChunks)
 		if err == nil {
 			fmt.Printf("    %d entries, %d MB uncompressed, %d unique files\n", fs.Entries, fs.TotalSize>>20, len(fs.Blobs))
 		}
@@ -329,17 +349,10 @@ func Run(o Options, version string) error {
 	}
 
 	if err := step("Assemble page", func() error {
-		copySite := func() error { return tools.FetchSite(out) }
-		if !nativeBuild {
-			copySite = func() error { return t.CopySite(out) }
-		}
-		if err := copySite(); err != nil {
-			return err
-		}
-		if err := tools.OverrideArmless(out); err != nil {
-			return err
-		}
 		if err := pruneRuntime(out, s.CPUs); err != nil {
+			return err
+		}
+		if err := pruneDrivers(filepath.Join(out, "armless")); err != nil {
 			return err
 		}
 		if s.GPU {
@@ -879,14 +892,14 @@ func hardwareBootHere() bool {
 
 // flattenRootfs streams the image's flattened layers (the boot layer among them) straight into
 // the converter.
-func flattenRootfs(img *oci.Image, systemDir string, noChunks bool) (*rootfs.Result, error) {
+func flattenRootfs(img *oci.Image, top func(has func(string) bool) ([]oci.File, error), systemDir string, noChunks bool) (*rootfs.Result, error) {
 	tmp, err := os.MkdirTemp("", "snowglobe-layers-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(oci.Flatten(img.Layers, tmp, pw)) }()
+	go func() { pw.CloseWithError(oci.Flatten(img.Layers, top, tmp, pw)) }()
 	res, err := rootfs.Convert(pr, systemDir, rootfs.Options{NoChunks: noChunks})
 	_ = pr.CloseWithError(err)
 	return res, err

@@ -103,7 +103,7 @@ func TestAnExtenderIsReadFromTheImage(t *testing.T) {
 		{Name: "usr/share/python.ext", Mode: 0o644, Data: small},
 		{Name: "usr/share/big.ext", Mode: 0o644, Data: big},
 	})}}
-	fs, err := flattenRootfs(image, t.TempDir(), false)
+	fs, err := flattenRootfs(image, nil, t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

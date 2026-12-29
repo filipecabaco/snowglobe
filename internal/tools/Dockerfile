@@ -20,9 +20,10 @@ FROM alpine:3.24.4
 WORKDIR /tools
 
 # The browser runtime, pinned and integrity-checked: armless (armless.js, armless.wasm,
-# armless-smp.wasm, armless-gpu.js) from its release, and xterm.js from npm
-ADD --checksum=sha256:58e2c6e26b6c0b48bedc6909c0e4330398b8cab465c03c6a49e54b99a9ca46e8 \
-    https://github.com/filipecabaco/armless/releases/download/armless-v0.40.1/armless-web.tar.gz /tmp/armless-web.tar.gz
+# armless-smp.wasm, armless-gpu.js, and the Vulkan driver a build puts into the guest of a site with
+# --gpu on) from its release, and xterm.js from npm
+ADD --checksum=sha256:619f675a61fd8f9f8945385163afb3fe363ebf2de99f988d589274561cb90ba0 \
+    https://github.com/filipecabaco/armless/releases/download/armless-v0.41.1/armless-web.tar.gz /tmp/armless-web.tar.gz
 ADD --checksum=sha256:908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6 \
     https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz /tmp/xterm.tgz
 ADD --checksum=sha256:26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0 \
@@ -32,7 +33,7 @@ ADD --checksum=sha256:26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e
 RUN mkdir -p site/armless site/xterm /tmp/x && \
     tar -xzf /tmp/armless-web.tar.gz -C /tmp/x && \
     cp /tmp/x/armless-web/armless.js /tmp/x/armless-web/armless.wasm /tmp/x/armless-web/armless-smp.wasm \
-       /tmp/x/armless-web/armless-gpu.js /tmp/x/armless-web/LICENSE site/armless/ && \
+       /tmp/x/armless-web/armless-gpu.js /tmp/x/armless-web/armless-vulkan-* /tmp/x/armless-web/LICENSE site/armless/ && \
     tar -xzf /tmp/xterm.tgz -C /tmp/x && cp /tmp/x/package/lib/xterm.js /tmp/x/package/css/xterm.css site/xterm/ && \
     rm -rf /tmp/x/package && \
     tar -xzf /tmp/addon-fit.tgz -C /tmp/x && cp /tmp/x/package/lib/addon-fit.js site/xterm/ && \
