@@ -16,9 +16,8 @@ DEMOS = "conduit conduit-1cpu supabase supabase-1cpu iex postgres elixir python 
 # yet), conduit-1cpu (its image's Supabase CLI predates what runs with no kernel) and web (its dev
 # server watches files with inotify, which armless's user mode doesn't have) and java (in the page,
 # on one CPU with no kernel, jshell's Gson commands don't finish: to be found in armless's user mode)
-# and bun (the agent and fleet pages run shell commands in it) and ollama (its server's subprocesses,
-# glibc, the GPU link and the proxy are tried with Linux only)
-KERNEL = "conduit conduit-1cpu supabase python-agent web java bun ollama"
+# and bun (the agent and fleet pages run shell commands in it)
+KERNEL = "conduit conduit-1cpu supabase python-agent web java bun"
 # Examples built and checked in CI but not on the site (too big, or need the host's network, or
 # being tried: bun-nokernel, to see Bun run in armless's user mode)
 EXAMPLES = "apk bun-nokernel"
