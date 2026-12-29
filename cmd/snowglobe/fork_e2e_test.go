@@ -140,7 +140,8 @@ func (e *e2e) forkMachines(t *testing.T) {
 		if line, _ := r.ReadString('\n'); !strings.Contains(line, `"connected":8000`) {
 			t.Fatalf("connect: %q", line)
 		}
-		mustWrite(t, c, []byte("GET / HTTP/1.0\r\n\r\n"))
+		// (Closed already where nc isn't listening yet: asked again)
+		_, _ = c.Write([]byte("GET / HTTP/1.0\r\n\r\n"))
 		data, _ := io.ReadAll(r)
 		body = string(data)
 		_ = c.Close()
