@@ -303,6 +303,9 @@ func Run(o Options, version string) error {
 		if s.Kernel == "none" {
 			// No kernel and no init: the image's environment alone, for jobs
 			fmt.Println("    none: the command runs with no kernel (the image's environment for jobs)")
+			if s.Network != "none" {
+				s.Console.Env = boot.TrustEnv(s.Console.Env)
+			}
 			source.Layers = append(source.Layers, oci.FilesLayer(boot.EnvFiles(s.Console)))
 			return nil
 		}
@@ -333,13 +336,22 @@ func Run(o Options, version string) error {
 
 	var fs *rootfs.Result
 	if err := step("Convert to a 9p filesystem", func() (err error) {
-		var driver func(has func(string) bool) ([]oci.File, error)
-		if s.GPU {
-			driver = func(has func(string) bool) ([]oci.File, error) {
-				return vulkanDriver(filepath.Join(out, "armless"), has)
+		fs, err = flattenRootfs(source, func(under oci.Tree) (files []oci.File, err error) {
+			if s.GPU {
+				if files, err = vulkanDriver(filepath.Join(out, "armless"), under.Has); err != nil {
+					return nil, err
+				}
 			}
-		}
-		fs, err = flattenRootfs(source, driver, filepath.Join(out, "system"), o.NoChunks)
+			if s.Kernel == "none" && s.Network != "none" {
+				// (With a kernel, the guest's init does it as it boots)
+				trusted, err := boot.TrustFiles(under, caPEM)
+				if err != nil {
+					return nil, err
+				}
+				files = append(files, trusted...)
+			}
+			return files, nil
+		}, filepath.Join(out, "system"), o.NoChunks)
 		if err == nil {
 			fmt.Printf("    %d entries, %d MB uncompressed, %d unique files\n", fs.Entries, fs.TotalSize>>20, len(fs.Blobs))
 		}
@@ -892,7 +904,7 @@ func hardwareBootHere() bool {
 
 // flattenRootfs streams the image's flattened layers (the boot layer among them) straight into
 // the converter.
-func flattenRootfs(img *oci.Image, top func(has func(string) bool) ([]oci.File, error), systemDir string, noChunks bool) (*rootfs.Result, error) {
+func flattenRootfs(img *oci.Image, top func(under oci.Tree) ([]oci.File, error), systemDir string, noChunks bool) (*rootfs.Result, error) {
 	tmp, err := os.MkdirTemp("", "snowglobe-layers-")
 	if err != nil {
 		return nil, err

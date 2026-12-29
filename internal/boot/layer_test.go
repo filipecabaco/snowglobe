@@ -1,8 +1,12 @@
 package boot
 
 import (
+	"io"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/filipecabaco/snowglobe/internal/oci"
 )
 
 func TestFilesBootWithBusyBox(t *testing.T) {
@@ -41,5 +45,27 @@ func TestFilesBootWithBusyBox(t *testing.T) {
 	}
 	if !strings.Contains(on["etc/profile.d/snowglobe-ca.sh"], "NODE_EXTRA_CA_CERTS") {
 		t.Fatal("the runtimes that keep their own CAs aren't told")
+	}
+}
+
+// With no kernel no init adds the CA to the image's: it is there from the start.
+func TestAGuestWithNoKernelTrustsTheCA(t *testing.T) {
+	for bundle, want := range map[string]string{"": "CA", "ROOTS": "ROOTS\nCA", "ROOTS\n": "ROOTS\nCA"} {
+		base := oci.FilesLayer([]oci.File{{Name: caBundle, Mode: 0o644, Data: []byte(bundle)}})
+		err := oci.Flatten([]oci.Layer{base}, func(under oci.Tree) ([]oci.File, error) {
+			files, err := TrustFiles(under, []byte("CA"))
+			if err != nil || len(files) != 2 || files[0].Name != caFile || string(files[0].Data) != "CA" ||
+				files[1].Name != caBundle || string(files[1].Data) != want {
+				t.Errorf("over %q: %+v %v", bundle, files, err)
+			}
+			return files, err
+		}, t.TempDir(), io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := TrustEnv([]string{"A=b", "SSL_CERT_FILE=/mine"})
+	if !slices.Equal(env, []string{"A=b", "SSL_CERT_FILE=/mine", trustEnv[1], trustEnv[2]}) {
+		t.Errorf("env: %q", env)
 	}
 }
