@@ -125,8 +125,6 @@ type Settings struct {
 	// Kernel: "linux" or "none"; Argv is the command's words, which "none" runs
 	Kernel string
 	Argv   []string
-	// SkippedCPUs: the CPUs the image asks for (its label) that a build with no kernel runs on one
-	SkippedCPUs int
 	// JIT: runs compile hot guest code (the default) rather than keep the interpreter
 	JIT bool
 	// Extenders: what runs start from knowing of the image's code
@@ -278,9 +276,6 @@ func Run(o Options, version string) error {
 		s.Command, describeReady(s.Ready), s.Memory, s.Network, s.CPUs, s.BuildCPUs, onOff(s.JIT))
 	if s.Kernel == "none" {
 		fmt.Println("    kernel:  none (the command runs on its own, with no kernel)")
-		if s.SkippedCPUs > 0 {
-			fmt.Printf("    cpus:    one in the page, not the image's %d (not with --kernel none yet)\n", s.SkippedCPUs)
-		}
 	}
 	for _, t := range s.Tunnels {
 		fmt.Printf("    tunnel:  %s:%d -> %s\n", first(t.Host, "*"), t.Port, t.URL)
@@ -839,11 +834,8 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 	switch s.Kernel {
 	case "linux":
 	case "none":
-		// What a machine with no kernel can't do yet. Its network is the machine's, as a guest's
-		// (armless user mode has sockets).
-		if o.CPUs > 1 {
-			return nil, errors.New("kernel none: one CPU in the page (it builds on several: --build-cpus)")
-		}
+		// Its network is the machine's, as a guest's (armless user mode has sockets), and the build runs
+		// it on BuildCPUs at once, the page on CPUs
 		// What an image's program needs with no kernel when that differs from what it needs with one
 		// (label nokernel-memory): no page cache shares its files' pages between its processes
 		if m := label("nokernel-memory"); m != "" && o.Memory == 0 {
@@ -852,12 +844,6 @@ func Resolve(o Options, img *docker.Image) (*Settings, error) {
 				return nil, fmt.Errorf("label %snokernel-memory: %q is not a number of MB", labelPrefix, m)
 			}
 			s.Memory = n
-		}
-		// The page runs it on one CPU (armless's user mode in a page has one), and an image that asks
-		// for more (its label, for a kernel) gets one there. The build runs it on BuildCPUs, at
-		// once (armless 0.17's user mode on several CPUs), and saves a one-CPU machine
-		if s.CPUs > 1 {
-			s.SkippedCPUs, s.CPUs = s.CPUs, 1
 		}
 		// The agent's jobs (--agent, or the image's label) run as shells spawned beside the program
 		// (armless's Process::spawn, vm.spawn in the page), so they need /bin/sh in the image but

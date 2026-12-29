@@ -76,11 +76,13 @@ func TestResolveKernel(t *testing.T) {
 	if err != nil || s.Network != "fetch" {
 		t.Errorf("a network with no kernel: %v %+v", err, s)
 	}
-	// An image that asks for CPUs (its label, for a kernel) has one in the page, and says so; it
-	// builds on as many as a kernel's would
+	// Its CPUs in the page, the image's (its label) or --cpus, are as with a kernel
 	s, err = Resolve(Options{}, image(map[string]string{"snowglobe.kernel": "none", "snowglobe.cpus": "2"}, "sh"))
-	if err != nil || s.CPUs != 1 || s.BuildCPUs != DefaultBuildCPUs || s.SkippedCPUs != 2 {
+	if err != nil || s.CPUs != 2 || s.BuildCPUs != DefaultBuildCPUs {
 		t.Errorf("an image's CPUs with no kernel: %v %+v", err, s)
+	}
+	if s, err = Resolve(Options{Kernel: "none", CPUs: 6}, image(nil, "sh")); err != nil || s.CPUs != 6 || s.BuildCPUs != 6 {
+		t.Errorf("--cpus with no kernel: %v %+v", err, s)
 	}
 
 	// An image's memory with no kernel (its label nokernel-memory), unless --memory says
@@ -95,14 +97,8 @@ func TestResolveKernel(t *testing.T) {
 		t.Errorf("--memory wins over nokernel-memory: %v %+v", err, s)
 	}
 
-	// What a machine with no kernel can't do yet
-	for name, o := range map[string]Options{
-		"several CPUs":   {Kernel: "none", CPUs: 2},
-		"another kernel": {Kernel: "bsd"},
-	} {
-		if _, err := Resolve(o, image(nil, "sh")); err == nil || !strings.Contains(err.Error(), "kernel") {
-			t.Errorf("%s: %v", name, err)
-		}
+	if _, err := Resolve(Options{Kernel: "bsd"}, image(nil, "sh")); err == nil || !strings.Contains(err.Error(), "kernel") {
+		t.Errorf("another kernel: %v", err)
 	}
 }
 

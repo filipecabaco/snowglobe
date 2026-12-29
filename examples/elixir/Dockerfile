@@ -41,9 +41,8 @@ ENV LANG=C.UTF-8 HOME=/root RELEASE_DISTRIBUTION=none
 WORKDIR /app
 CMD ["/app/start.sh"]
 
-# The BEAM starts one scheduler per CPU it sees: booting on the 2 CPUs it ships with keeps its
-# scheduler view true
+# One CPU, so that it runs inside the site's index page: a page on several opens in a window of its own
 LABEL snowglobe.title="Elixir + Postgres in the browser" \
       snowglobe.ready="iex(1)> " \
-      snowglobe.memory="640" snowglobe.cpus="2" snowglobe.build-cpus="2" \
+      snowglobe.memory="640" snowglobe.cpus="1" snowglobe.build-cpus="2" \
       snowglobe.exercise='["PostgresTab.Repo.query!(\"SHOW server_version\").rows", "PostgresTab.sql(\"SELECT n, n * n AS square FROM generate_series(1, 5) AS n\")", "PostgresTab.sql(\"CREATE TABLE notes (id bigserial PRIMARY KEY, body text NOT NULL)\")", "PostgresTab.Repo.insert_all(\"notes\", [%{body: \"written in a browser tab\"}, %{body: \"and read back with Ecto\"}])", "import Ecto.Query; PostgresTab.Repo.all(from n in \"notes\", order_by: n.id, select: {n.id, n.body})", "h Ecto.Query.from"]'
