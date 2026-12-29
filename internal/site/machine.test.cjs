@@ -1273,6 +1273,21 @@ test('the build\'s JIT profile reaches armless as an absolute URL', async () => 
   assert.equal(UserArmless.last.options.jit_profile, 'https://x.example/py/system/jit-profile.bin?v=1');
 });
 
+test('the page\'s GPU is armless\'s to attach, once: `gpu` as the site was built with, where the page has armless-gpu.js', async (t) => {
+  const boot = async (gpu) => {
+    await new MC.Core({ config: { gpu, filesystem: {} }, Armless: UserArmless, agent: null }).boot('s');
+    return UserArmless.last.options.gpu;
+  };
+  assert.equal(await boot(true), undefined, 'no armless-gpu.js: a machine without a GPU, not an error');
+  let attached = 0;
+  globalThis.ArmlessGPU = { attach() { attached++; } };
+  t.after(() => { delete globalThis.ArmlessGPU; });
+  assert.equal(await boot(true), true);
+  assert.deepEqual(await boot({ max_memory: 1024 }), { max_memory: 1024 });
+  assert.equal(await boot(undefined), undefined);
+  assert.equal(attached, 0, 'a second attach would answer each of the guest\'s connections twice');
+});
+
 test('the site\'s extenders reach armless as absolute URLs, and a site without any says nothing of them', async () => {
   const cfg = MC.located('https://x.example/py/', { initial_state: 's', extenders: ['system/extenders.bin?v=1'], filesystem: {} });
   const core = new MC.Core({ config: cfg, Armless: UserArmless, agent: null });

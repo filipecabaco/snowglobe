@@ -144,6 +144,10 @@ func FetchSite(out string) error {
 		"armless-web.tar.gz": {
 			"armless-web/armless.js": "armless/armless.js", "armless-web/armless.wasm": "armless/armless.wasm",
 			"armless-web/armless-smp.wasm": "armless/armless-smp.wasm", "armless-web/LICENSE": "armless/LICENSE",
+			"armless-web/armless-gpu.js":              "armless/armless-gpu.js",
+			"armless-web/armless-vulkan-musl.so.zst":  "armless/armless-vulkan-musl.so.zst",
+			"armless-web/armless-vulkan-gnu.so.zst":   "armless/armless-vulkan-gnu.so.zst",
+			"armless-web/armless-vulkan-licenses.txt": "armless/armless-vulkan-licenses.txt",
 		},
 		"xterm-6.0.0.tgz":      {"package/lib/xterm.js": "xterm/xterm.js", "package/css/xterm.css": "xterm/xterm.css"},
 		"addon-fit-0.11.0.tgz": {"package/lib/addon-fit.js": "xterm/addon-fit.js"},
@@ -157,16 +161,13 @@ func FetchSite(out string) error {
 			return fmt.Errorf("%s: %w", archive, err)
 		}
 	}
-	// armless-gpu.js (WebGPU compute for guests) where the release has it
-	if local, ok := sources["armless-web.tar.gz"]; ok {
-		_ = extractMembers(local, map[string]string{"armless-web/armless-gpu.js": "armless/armless-gpu.js"}, out)
-	}
 	return nil
 }
 
 // ArmlessWebEnv names a directory of armless's page files (armless.js, armless.wasm,
-// armless-smp.wasm, armless-gpu.js: an armless checkout's js/ and build/ copied together, or an
-// unpacked armless-web.tar.gz) a build uses instead of the pinned release's: for trying an armless
+// armless-smp.wasm, armless-gpu.js and the Vulkan driver, armless-vulkan-musl.so.zst and
+// armless-vulkan-gnu.so.zst: an armless checkout's js/, build/ and gpu/driver/ copied together, or
+// an unpacked armless-web.tar.gz) a build uses instead of the pinned release's: for trying an armless
 // that isn't released yet.
 const ArmlessWebEnv = "SNOWGLOBE_ARMLESS_WEB"
 
@@ -177,12 +178,12 @@ func OverrideArmless(out string) error {
 		return nil
 	}
 	n := 0
-	for _, name := range []string{"armless.js", "armless.wasm", "armless-smp.wasm", "armless-gpu.js"} {
+	for _, name := range []string{"armless.js", "armless.wasm", "armless-smp.wasm", "armless-gpu.js", "armless-vulkan-musl.so.zst", "armless-vulkan-gnu.so.zst"} {
 		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // The directory is the one the user named in $SNOWGLOBE_ARMLESS_WEB.
 		if err != nil {
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(out, "armless", name), data, 0o644); err != nil { //nolint:gosec // name is one of the four fixed file names above.
+		if err := os.WriteFile(filepath.Join(out, "armless", name), data, 0o644); err != nil { //nolint:gosec // name is one of the fixed file names above.
 			return err
 		}
 		n++

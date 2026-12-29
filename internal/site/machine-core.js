@@ -750,13 +750,11 @@
         }
         vm = new this.Armless({ fs_cache_mb: FS_CACHE_MB, predecode_mb: PREDECODE_MB,
           ...(this.config.filesystem && this.config.user_state ? { fs_write_limit_mb: FS_WRITE_LIMIT_MB } : {}), ...this.config, filesystem, network, warm: undefined, initial_state: url,
+          // The page's GPU for the guest (`gpu` is true, or { max_memory } for a site built with
+          // --gpu-memory): armless attaches it, with armless-gpu.js where the page has loaded that
+          gpu: root.ArmlessGPU ? this.config.gpu : undefined,
           user_state: userState ?? undefined, ...(userState ? { user_asleep_ms: userAsleepMs } : {}), autostart: false });
         this.vm = vm;
-        // WebGPU compute for the guest (armless-gpu.js): its connections to gpu.internal:7070
-        // (`gpu` is true, or { max_memory } for a site built with --gpu-memory)
-        if (this.config.gpu && root.ArmlessGPU) {
-          root.ArmlessGPU.attach(vm, typeof this.config.gpu === "object" ? this.config.gpu : {});
-        }
         // The guest's GPU connections open now (vm.gpu_connections): a saved state can't hold
         // what they put on the GPU, so the page doesn't save while there are any
         vm.gpu_connections = 0;

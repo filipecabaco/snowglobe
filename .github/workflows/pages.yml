@@ -347,6 +347,10 @@ jobs:
             # the shell's ollama function: that starts the server, which looks for a GPU the runner hasn't got
             ollama)     commands=$'/usr/bin/ollama --version 2>&1 | grep -o "client version is [0-9.]*"\nls /usr/lib/ollama/webgpu/'
                         expect=$'client version is 0.40.17\nlibggml-webgpu.so' ;;
+            # Alpine's llama.cpp and the Vulkan driver the build adds. The runner has no GPU, so the
+            # model answers on the CPU
+            llama)      commands=$'ls /usr/lib/libvulkan_armless.so /usr/share/vulkan/icd.d/armless.json\nllama-cli -dev none -st --simple-io -n 8 --temp 0 -p "What is the capital of France?" 2>&1 | grep -o "capital of France is"'
+                        expect=$'/usr/lib/libvulkan_armless.so\n/usr/share/vulkan/icd.d/armless.json\ncapital of France is' ;;
             *)          echo "::error title=$SITE::no check for $SITE"; exit 1 ;;
           esac
           if [ -z "$commands" ]; then

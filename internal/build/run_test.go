@@ -273,12 +273,8 @@ func TestRunNativelyFromAnArchive(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "dist")
 	err = Run(Options{Source: savedImage(t, "arm64", nil), Out: out}, "dev")
-	if err == nil || !strings.Contains(err.Error(), "Assemble page") || !strings.Contains(err.Error(), "checksum mismatch") {
+	if err == nil || !strings.Contains(err.Error(), "Copy the page's runtime") || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("got %v", err)
-	}
-	// It got that far: the filesystem is converted
-	if _, err := os.Stat(filepath.Join(out, "system", "filesystem.json")); err != nil {
-		t.Error("no filesystem")
 	}
 }
 

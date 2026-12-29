@@ -206,7 +206,7 @@ func TestPullFails(t *testing.T) {
 					r.blobs[digest] = evil
 				}
 			}
-			if err := Flatten(img.Layers, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "doesn't match its digest") {
+			if err := Flatten(img.Layers, nil, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "doesn't match its digest") {
 				t.Errorf("got %v", err)
 			}
 		})

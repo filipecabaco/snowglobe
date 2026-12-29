@@ -320,8 +320,8 @@ Build flags:
   --warm REGEX    extra guest paths to preload, on top of what the guest read
   --network NAME  none (default) or fetch: the guest's plain HTTP requests go out through the
                   browser's fetch(), upgraded to HTTPS on HTTPS pages; servers must allow CORS
-  --gpu on|off    the guest may run WebGPU compute on the GPU (the visitor's in the page, the
-                  host's natively) at gpu.internal:7070. Needs no network
+  --gpu on|off    programs that use Vulkan may compute on the GPU (the visitor's in the page,
+                  the host's natively): the build adds the driver. Needs no network
   --gpu-memory MB the GPU memory the guest's buffers may take (default: 4096 natively, 2048 in
                   the page): a model's weights live there
   --fs-write-limit MB

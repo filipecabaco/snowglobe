@@ -3,6 +3,7 @@ package oci
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -45,7 +46,7 @@ func TestFlattenAppliesWhiteoutsAndOpaqueDirs(t *testing.T) {
 		File{Name: "etc/keep", Data: []byte("replaced"), Mode: 0o600},
 	)
 	var out bytes.Buffer
-	if err := Flatten([]Layer{base, top}, t.TempDir(), &out); err != nil {
+	if err := Flatten([]Layer{base, top}, nil, t.TempDir(), &out); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
@@ -93,7 +94,7 @@ func TestPullLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = out.Close() }()
-	if err := Flatten(img.Layers, t.TempDir(), out); err != nil {
+	if err := Flatten(img.Layers, nil, t.TempDir(), out); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%s: %d layers, cmd %v", ref, len(img.Layers), img.Config.Config.Cmd)
@@ -125,7 +126,7 @@ func TestAHardLinkKeepsItsContentsWhenALaterLayerTakesItsTarget(t *testing.T) {
 	err := Flatten([]Layer{
 		layer([2]string{"gone", "1"}, link("a", "gone"), link("b", "a"), [2]string{"over", "2"}, link("c", "over"), [2]string{"kept", "3"}, link("d", "kept")),
 		layer([2]string{".wh.gone", ""}, [2]string{"over", "new"}),
-	}, t.TempDir(), &out)
+	}, nil, t.TempDir(), &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +145,37 @@ func TestAHardLinkKeepsItsContentsWhenALaterLayerTakesItsTarget(t *testing.T) {
 	want := map[string]string{"a": "1", "b": "1", "over": "new", "c": "2", "kept": "3", "d": "-> kept"}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestFlattenPutsFilesOverTheLayersKnowingTheirs(t *testing.T) {
+	base := layer(File{Name: "lib", Dir: true, Mode: 0o755}, File{Name: "lib/a", Data: []byte("old")}, File{Name: "gone", Data: []byte("x")})
+	second := layer(File{Name: ".wh.gone"})
+	var out bytes.Buffer
+	err := Flatten([]Layer{base, second}, func(has func(string) bool) ([]File, error) {
+		if !has("lib/a") || has("gone") || has("usr") {
+			t.Errorf("lib/a %v, gone %v, usr %v", has("lib/a"), has("gone"), has("usr"))
+		}
+		return []File{{Name: "lib/a", Data: []byte("new")}, {Name: "usr/b", Data: []byte("b")}}, nil
+	}, t.TempDir(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for tr := tar.NewReader(&out); ; {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		data, _ := io.ReadAll(tr)
+		got[h.Name] = string(data)
+	}
+	if want := map[string]string{"lib/": "", "lib/a": "new", "usr/": "", "usr/b": "b"}; !maps.Equal(got, want) {
+		t.Errorf("got %v", got)
+	}
+
+	failing := func(func(string) bool) ([]File, error) { return nil, io.ErrUnexpectedEOF }
+	if err := Flatten([]Layer{base}, failing, t.TempDir(), io.Discard); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("got %v", err)
 	}
 }

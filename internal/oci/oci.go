@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -579,12 +580,23 @@ type node struct {
 	link  *node // for a hard link, the file it was made to
 }
 
-// Flatten writes the image's filesystem (its layers applied in order, whiteouts honoured, then
-// `extra`, layers added on top) as one tar to w. File contents wait in tmp meanwhile.
+// Flatten writes the image's filesystem (its layers applied in order, whiteouts honoured) as one tar
+// to w. With top, the files it returns go over the layers' own: has tells it what paths those have
+// (a link in the path isn't followed). File contents wait in tmp meanwhile.
 //
 //nolint:gocognit,gocyclo // one pass over the layers applying whiteouts in place: the steps share the node map and the open layer
-func Flatten(layers []Layer, tmp string, w io.Writer) error {
+func Flatten(layers []Layer, top func(has func(name string) bool) ([]File, error), tmp string, w io.Writer) error {
 	nodes := map[string]*node{}
+	if top != nil {
+		// Opened after the layers under it, so it finds their files
+		layers = append(slices.Clip(layers), func() (io.ReadCloser, error) {
+			files, err := top(func(name string) bool { return nodes[name] != nil })
+			if err != nil {
+				return nil, err
+			}
+			return FilesLayer(files)()
+		})
+	}
 	files := 0
 	left := newBudget() // what every layer's files may unpack to, together
 	remove := func(p string, below int, self bool) {
