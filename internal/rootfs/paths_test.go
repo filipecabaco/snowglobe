@@ -34,7 +34,7 @@ func TestConvertRefusesPathsOutOfTheRoot(t *testing.T) {
 		"the parent itself": {Name: "..", Typeflag: tar.TypeDir, Mode: 0o755},
 		"a hard link out":   {Name: "etc/l", Typeflag: tar.TypeLink, Linkname: "../../etc/shadow"},
 	} {
-		_, err := Convert(bytes.NewReader(tarWith(t, h)), t.TempDir(), Options{})
+		_, err := Convert(bytes.NewReader(tarWith(t, h)), t.TempDir())
 		if err == nil || !strings.Contains(err.Error(), "escapes the root") {
 			t.Errorf("%s: got %v", name, err)
 		}
@@ -47,7 +47,7 @@ func TestConvertCleansPathsThatStayInside(t *testing.T) {
 		&tar.Header{Name: "usr/../b", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
 		&tar.Header{Name: "//etc/./motd", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
 		&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
-	)), t.TempDir(), Options{})
+	)), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

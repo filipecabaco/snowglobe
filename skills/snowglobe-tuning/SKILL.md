@@ -1,6 +1,6 @@
 ---
 name: snowglobe-tuning
-description: Use when a snowglobe site is slow in the browser or someone asks to make one faster, to try `--machine` / `snowglobe.machine`, `jit_threshold` or another armless option, `bench/tune.mjs`, `bench/run.mjs`, `snowglobe learn` or `--extender`. Covers finding what is slow, what to try in which order, and measuring it fairly. Every other build flag is in snowglobe-build.
+description: Use when a snowglobe site is slow in the browser or someone asks to make one faster, to try `--machine` / `snowglobe.machine`, `jit_threshold` or another armless option, `bench/run.mjs`, `snowglobe learn` or `--extender`. Covers finding what is slow, what to try in which order, and measuring it fairly. Every other build flag is in snowglobe-build.
 ---
 
 # Making a site faster
@@ -48,18 +48,21 @@ snowglobe build ./my-app --machine '{"jit_threshold":8192}'
 # or in the Dockerfile: LABEL snowglobe.machine='{"jit_threshold":8192}'
 ```
 
-They change the speed of the page's machine and never what the guest computes; natively they do nothing. An unknown option fails the build. `jit_threshold`, `jit_link` (`"loop"` or `false`), and on or off: `jit_merge`, `jit_refresh`, `jit_hints`, `jit_compact`, `jit_large_tables`, `jit_simd`, `jit_sqrt`, `jit_smp_stores`, `long_runs`, `large_tlb`, `write_filter`, `low_memory`. Only the first is likely to gain anything; the others are on where they help, and are there to compare with or to work around a browser.
+They change the speed of the page's machine and never what the guest computes; natively they do nothing. An unknown option fails the build. There are three:
 
-Let the tuner choose, on a build **without** `--machine` and with exercises that take a second or more in all:
+| Option | |
+|---|---|
+| `jit_threshold` | How often a block of code runs before it is compiled. The only one likely to gain anything. |
+| `jit_link` | `"loop"` or `false`: how compiled code goes from one block to the next. To work around a browser. |
+| `jit_simd` | `false`: vector instructions without the browser's own. To work around a browser. |
+
+`bench/run.mjs` tries one without a rebuild. Try `jit_threshold` at a half and at four times its default (2048), on exercises that take a second or more in all:
 
 ```sh
-node bench/tune.mjs dist/my-app --only jit_threshold      # about 20 minutes
-node bench/tune.mjs dist/my-app                           # most options: up to an hour or more
+node bench/run.mjs dist/my-app --scenarios workload --name t8192 --machine '{"jit_threshold":8192}'
 ```
 
-Run it in the background, say how long it takes, and leave the computer otherwise idle. It ends with the label to add, or `armless's defaults: nothing to set`. That second answer is the usual one: report it and stop, don't look for a winner by hand.
-
-If it finds one: add the label, rebuild, open the page in Safari and Firefox too (it was chosen in Chromium and applies to all), and write next to the label what it gained, on which workload and with which snowglobe version. Tune again, without the label, when armless changes.
+No gain is the usual answer: report it and stop. If one wins, check the page in Safari and Firefox too, and write next to the label what it gained, on which workload and with which snowglobe version. Measure again when armless changes.
 
 ## Measuring fairly
 

@@ -10,26 +10,15 @@ import (
 
 // MachineOptions are armless's options for how a page's machine runs its guest's code, by armless's
 // names for them. They change its speed and never what the guest computes, and armless's defaults
-// suit nearly every site: bench/tune.mjs finds what a site's exercises run faster with. nil: armless's
-// default.
+// suit nearly every site. nil: armless's default.
 type MachineOptions struct {
 	// How often a block of code runs before it is compiled
 	JITThreshold *int `json:"jit_threshold,omitempty"`
 	// "loop" or false. Not true (tail calls): armless uses them where they are safe, and Safari 27.0
 	// to 27.2 can crash on them
-	JITLink        any   `json:"jit_link,omitempty"`
-	JITMerge       *bool `json:"jit_merge,omitempty"`
-	JITRefresh     *bool `json:"jit_refresh,omitempty"`
-	JITHints       *bool `json:"jit_hints,omitempty"`
-	JITCompact     *bool `json:"jit_compact,omitempty"`
-	JITLargeTables *bool `json:"jit_large_tables,omitempty"`
-	JITSIMD        *bool `json:"jit_simd,omitempty"`
-	JITSqrt        *bool `json:"jit_sqrt,omitempty"`
-	JITSMPStores   *bool `json:"jit_smp_stores,omitempty"`
-	LongRuns       *bool `json:"long_runs,omitempty"`
-	LargeTLB       *bool `json:"large_tlb,omitempty"`
-	WriteFilter    *bool `json:"write_filter,omitempty"`
-	LowMemory      *bool `json:"low_memory,omitempty"`
+	JITLink any `json:"jit_link,omitempty"`
+	// false: NEON without wasm's SIMD
+	JITSIMD *bool `json:"jit_simd,omitempty"`
 }
 
 // ParseMachineOptions reads a JSON object of them; nil if it sets none.

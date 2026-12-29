@@ -333,7 +333,6 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - `--memory-limits`: boot the guest with its kernel's memory cgroup controller, so jobs may ask for
   `memory_limit_mb` (off by default: it costs fork-heavy jobs ~5%; a job asking for it on a site
   built without it fails, saying so). `cpus_limit` and `pids_limit` need nothing.
-- `--no-chunks`: don't split large files into content-defined chunks.
 - `--agent` / `snowglobe.agent="true"`: make the machine one of the agent page's, `/agent/` (below). Off by default. With `snowglobe.agent-purpose` (one line: what it is good for) and `snowglobe.agent-sample` (a command to try), the page lists it. `snowglobe.agent-name` names the machine on the page when its site's directory is called something else (the page's `python` is built from `examples/python-agent`, which has a network for `pip install`; `examples/python`, the page at `/python/`, has none).
 - `snowglobe.agent-name`: the machine's name on the agent page, when its site's directory has another (see `python` below).
 - `--agent-exposed-to ORIGIN` (repeatable) / `snowglobe.agent-exposed-to` (JSON array): also share the agent page's WebMCP tools with these https origins (default: none). The page shares its one set of tools with an origin only if every one of its machines does.

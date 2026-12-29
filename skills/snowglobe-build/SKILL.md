@@ -34,7 +34,6 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 | `--allow-private` | | Build snapshot may reach loopback and private addresses. |
 | `--agent` | `snowglobe.agent="true"` | Make it a machine on the agent page. See snowglobe-agents. |
 | `--sandbox` | | Snapshot for native runs and `bundle` (keeps the guest's file cache). |
-| `--no-chunks` | | Do not split files of 2 MiB and more into content-defined chunks. |
 | `--builder docker\|native` | | Builder. |
 
 ```dockerfile

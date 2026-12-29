@@ -57,7 +57,7 @@ func blobName(content string) string {
 
 func TestConvert(t *testing.T) {
 	out := t.TempDir()
-	res, err := Convert(bytes.NewReader(sampleTar(t)), out, Options{})
+	res, err := Convert(bytes.NewReader(sampleTar(t)), out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func packIndex(t *testing.T, file string) []string {
 
 func TestWarmPack(t *testing.T) {
 	out := t.TempDir()
-	res, err := Convert(bytes.NewReader(sampleTar(t)), out, Options{})
+	res, err := Convert(bytes.NewReader(sampleTar(t)), out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestReadsPack(t *testing.T) {
 
 func TestReport(t *testing.T) {
 	out := t.TempDir()
-	res, err := Convert(bytes.NewReader(sampleTar(t)), out, Options{})
+	res, err := Convert(bytes.NewReader(sampleTar(t)), out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func bigTar(t *testing.T, big []byte) []byte {
 func TestConvertChunks(t *testing.T) {
 	big := counterData(5 << 20)
 	out := t.TempDir()
-	res, err := Convert(bytes.NewReader(bigTar(t, big)), out, Options{})
+	res, err := Convert(bytes.NewReader(bigTar(t, big)), out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,26 +337,13 @@ func TestConvertChunks(t *testing.T) {
 	if len(res.Files) != 2*len(parts) || res.TotalSize != 2*int64(len(big)) {
 		t.Errorf("%d files, %d bytes", len(res.Files), res.TotalSize)
 	}
-
-	// --no-chunks: one blob, the old format
-	out = t.TempDir()
-	if _, err := Convert(bytes.NewReader(bigTar(t, big)), out, Options{NoChunks: true}); err != nil {
-		t.Fatal(err)
-	}
-	data, _ = os.ReadFile(filepath.Join(out, "filesystem.json"))
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if got := doc.FSRoot[0].([]any)[6].([]any)[0].([]any)[6]; got != blobName(string(big)) {
-		t.Errorf("with NoChunks, big.bin = %v", got)
-	}
 }
 
 // A file just under the threshold stays one blob
 func TestConvertSmallFileUnchunked(t *testing.T) {
 	small := counterData(ChunkThreshold - 1)
 	out := t.TempDir()
-	if _, err := Convert(bytes.NewReader(bigTar(t, small)), out, Options{}); err != nil {
+	if _, err := Convert(bytes.NewReader(bigTar(t, small)), out); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(out, "filesystem.json"))

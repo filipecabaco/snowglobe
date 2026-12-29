@@ -348,11 +348,8 @@ Build flags:
   --jit on|off    off keeps armless's interpreter instead of compiling hot guest code, in the
                   page and in snowglobe run: slower, and a smaller machine (default: on)
   --machine JSON  armless's options for the speed of the page's machine, e.g.
-                  '{"jit_threshold":8192}': jit_threshold, jit_link, jit_merge, jit_refresh,
-                  jit_hints, jit_compact, jit_large_tables, jit_simd, jit_sqrt,
-                  jit_smp_stores, long_runs, large_tlb, write_filter, low_memory. Its defaults
-                  suit nearly every site; bench/tune.mjs finds what suits this one. Doesn't apply
-                  natively
+                  '{"jit_threshold":8192}': jit_threshold, jit_link or jit_simd. Its
+                  defaults suit nearly every site. Doesn't apply natively
   --kernel none   no guest kernel: the image's command, an aarch64 Linux program, runs on its
                   own, its system calls answered by the machine, in the page and natively.
                   Smaller snapshots; the page runs it on --cpus, and the build and native runs on
@@ -376,9 +373,6 @@ Build flags:
   --compress fast|small  the snapshot's compression: fast (seconds quicker, a quarter larger) or
                   small, for a site to publish (default: small in CI, fast otherwise;
                   SNOWGLOBE_COMPRESS sets it)
-  --no-chunks    store every guest file in one blob, however large (default: files of 2 MiB
-                  and more are split into content-defined chunks, so a read fetches only what it
-                  covers and sites share identical chunks; the page then needs armless 0.3.0)
   --agent         make the machine one of the agent page's (snowglobe agent-pages: /agent/,
                   every runtime in one page, each machine in a Web Worker): agents run
                   commands in it and copy files between machines, by its form,
@@ -601,7 +595,6 @@ func runBuild(args []string) error {
 	fs.StringVar(&o.Compress, "compress", os.Getenv("SNOWGLOBE_COMPRESS"), "")
 	fs.StringVar(&o.Builder, "builder", os.Getenv("SNOWGLOBE_BUILDER"), "")
 	fs.IntVar(&o.BuildCPUs, "build-cpus", 0, "")
-	fs.BoolVar(&o.NoChunks, "no-chunks", false, "")
 	fs.BoolVar(&o.Agent, "agent", false, "")
 	fs.Func("agent-exposed-to", "", func(v string) error { o.AgentExposedTo = append(o.AgentExposedTo, v); return nil })
 	fs.StringVar(&o.JIT, "jit", "", "")

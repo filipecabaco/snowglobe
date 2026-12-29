@@ -6,7 +6,7 @@ Agent skills in the SKILL.md format (a directory per skill, YAML `name` and `des
 |---|---|
 | `snowglobe` | What it is, the three places things run, which skill to load, the happy path |
 | `snowglobe-build` | `snowglobe build`, flags, `LABEL snowglobe.*`, what a site contains |
-| `snowglobe-tuning` | A slow site: what to look at, extenders, `--machine`, `bench/run.mjs` and `bench/tune.mjs`, measuring fairly |
+| `snowglobe-tuning` | A slow site: what to look at, extenders, `--machine`, `bench/run.mjs`, measuring fairly |
 | `snowglobe-run` | `serve`, `run`, `sh`, `cp`, the daemon, `up`, snapshots, `snowglobe ui`, saving |
 | `snowglobe-fleet` | `snowglobe.toml`, `diff` / `apply` / `down` / `top`, health checks, supervisors, instances, the same file at /fleet/ |
 | `snowglobe-networking` | `--network fetch`, tunnels, egress, links, WebSockets, what is refused |
