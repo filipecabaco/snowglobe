@@ -21,7 +21,7 @@
 //   --settle S           how long a cold visit stays open before the warm one, so its service
 //                        worker can cache what it fetched (35; the page re-sends its list at 30 s)
 //   --quiet MS           a command without its prompt back is done after this long without
-//                        output or requests (3000)
+//                        output or requests, ten times as long if it printed nothing yet (3000)
 //   --timeout S          per visit, until the terminal runs (240; ×4 throttled)
 //   --name NAME          the site's name in the results (its directory's name); one site only
 //   --retries N          retry a failed repetition this many times (1)
@@ -38,7 +38,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { promptBack, promptPattern, parseThrottle, report, SCHEMA, summarize, summarizeCommands } from "./lib.mjs";
+import { promptBack, promptPattern, parseThrottle, report, SCHEMA, silent, summarize, summarizeCommands } from "./lib.mjs";
 import { serve } from "./server.mjs";
 
 const { values: opt, positionals: sites } = parseArgs({
@@ -239,7 +239,7 @@ async function benchSite(dir) {
         const { cmd, cmdLast } = await page.evaluate(() => ({ cmd: window.__bench.cmd, cmdLast: window.__bench.cmdLast }));
         const last = Math.max(cmdLast, lastNet() > sent ? lastNet() : 0);
         if (cmdLast && promptBack(cmd, pattern) && now - last >= 300 && netIdle()) entry = { command, ms: last - sent, done: "prompt" };
-        else if (cmdLast && now - last >= quietMs && netIdle()) entry = { command, ms: last - sent, done: "quiet" };
+        else if (cmdLast && now - last >= quietMs * (silent(cmd) ? 10 : 1) && netIdle()) entry = { command, ms: last - sent, done: "quiet" };
         else if (now - sent > COMMAND_CAP) throw new Error(`workload: "${command}" still going after ${COMMAND_CAP / 1000} s${await tail()}`);
       }
       out.push(entry);

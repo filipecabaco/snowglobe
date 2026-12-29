@@ -234,6 +234,13 @@ export function promptBack(output, pattern) {
   return newline >= 0 && pattern.test(text.slice(newline + 1));
 }
 
+// Whether a command has printed nothing yet, only the line it was typed as (`... | tail` prints at its end)
+export function silent(output) {
+  const text = plain(output);
+  const newline = text.search(/[\r\n]/);
+  return newline < 0 || !text.slice(newline + 1).trim();
+}
+
 // "9000kbps,75ms" -> { bitsPerSecond, latencyMs }
 export function parseThrottle(spec) {
   const m = /^(\d+(?:\.\d+)?)\s*(k|m)bps\s*,\s*(\d+)\s*ms$/i.exec(spec.trim());

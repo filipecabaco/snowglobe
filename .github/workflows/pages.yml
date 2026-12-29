@@ -417,6 +417,17 @@ jobs:
           cd bench && npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
 
+      # Out of the page, not of snowglobe run: a file whose reply is compressed, whole
+      - name: Check ${{ matrix.site.name }} is online in the page
+        if: ${{ !inputs.release && (matrix.site.name == 'curl' || matrix.site.name == 'typescript') }}
+        run: |
+          url=https://raw.githubusercontent.com/filipecabaco/snowglobe/25ae5c8/mise.toml
+          case "$SITE" in
+            curl) command="curl -sS -m 30 $url | wc -c" ;;
+            typescript) command="(await (await fetch('$url')).arrayBuffer()).byteLength" ;;
+          esac
+          node bench/online.mjs "dist/$SITE" "$command" 5413
+
       - name: Benchmark ${{ matrix.site.name }}
         if: ${{ !inputs.release }}
         env:

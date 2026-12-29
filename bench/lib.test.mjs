@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compare, DETAILS, formatValue, headline, history, MARKER, parseThrottle, plain, promptBack, promptPattern, report, stats, summarize, summarizeCommands, table } from "./lib.mjs";
+import { compare, DETAILS, formatValue, headline, history, MARKER, parseThrottle, plain, promptBack, promptPattern, report, silent, stats, summarize, summarizeCommands, table } from "./lib.mjs";
 
 const result = (site, cold, workload) => ({
   schema: 1,
@@ -137,4 +137,11 @@ test("parseThrottle", () => {
   assert.deepEqual(parseThrottle("9mbps,75ms"), { bitsPerSecond: 9e6, latencyMs: 75 });
   assert.deepEqual(parseThrottle("1600kbps, 150ms"), { bitsPerSecond: 1.6e6, latencyMs: 150 });
   assert.throws(() => parseThrottle("fast"));
+});
+
+test("a command that has printed only its own line is silent, whatever its line is drawn with", () => {
+  assert.equal(silent(""), true);
+  assert.equal(silent("llama-cli -p Hi | tail -n 3\r\n"), true);
+  assert.equal(silent("\x1b[1mls | tail\x1b[0m\r\n\x1b[K"), true);
+  assert.equal(silent("ls\r\nbin\r\n"), false);
 });

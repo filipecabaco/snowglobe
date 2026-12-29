@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/filipecabaco/snowglobe/internal/docker"
@@ -41,7 +42,6 @@ export HISTFILE=/dev/null
 exec /bin/sh
 `
 
-// Files is the boot layer's files, for an image whose app runs as console describes.
 // EnvFiles is what a site with no kernel has of the boot layer: the image's environment in
 // /etc/snowglobe/env, which a job sources (a job runs beside the program, in a shell of its own).
 func EnvFiles(console Console) []oci.File {
@@ -51,6 +51,7 @@ func EnvFiles(console Console) []oci.File {
 	}
 }
 
+// Files is the boot layer's files, for an image whose app runs as console describes.
 func Files(console Console, network string, caPEM []byte) []oci.File {
 	init := `#!/bin/sh
 # What a service manager's boot services would do, with BusyBox alone
@@ -106,21 +107,61 @@ ip link set eth0 up
 udhcpc -i eth0 -q -t 10 -s /usr/share/udhcpc/default.script >/dev/null 2>&1
 if [ ! -e /etc/ssl/certs/.snowglobe-sandbox ]; then
   mkdir -p /etc/ssl/certs
-  cat /usr/local/share/ca-certificates/snowglobe-sandbox.crt >> /etc/ssl/certs/ca-certificates.crt
+  cat /` + caFile + ` >> /` + caBundle + `
   touch /etc/ssl/certs/.snowglobe-sandbox
   command -v keytool >/dev/null && keytool -importcert -noprompt -cacerts -storepass changeit \
     -alias snowglobe-sandbox -file /usr/local/share/ca-certificates/snowglobe-sandbox.crt >/dev/null 2>&1
 fi
 `
 		files = append(files,
-			oci.File{Name: "usr/local/share/ca-certificates/snowglobe-sandbox.crt", Mode: 0o644, Data: caPEM},
+			oci.File{Name: caFile, Mode: 0o644, Data: caPEM},
 			oci.File{Name: "etc/profile.d/snowglobe-ca.sh", Mode: 0o644, Data: []byte(
-				"export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n" +
-					"export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n" +
-					"export NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/snowglobe-sandbox.crt\n")})
+				"export " + strings.Join(trustEnv, "\nexport ") + "\n")})
 	}
 	files = append(files, oci.File{Name: "usr/local/sbin/snowglobe-init", Mode: 0o755, Data: []byte(init)})
 	return files
+}
+
+// Where a guest with a network finds the CA its HTTPS is signed with: a file of its own, and added
+// to the system's bundle.
+const (
+	caFile   = "usr/local/share/ca-certificates/snowglobe-sandbox.crt"
+	caBundle = "etc/ssl/certs/ca-certificates.crt"
+)
+
+// trustEnv tells the runtimes that keep their own CAs.
+var trustEnv = []string{
+	"SSL_CERT_FILE=/" + caBundle,
+	"REQUESTS_CA_BUNDLE=/" + caBundle,
+	"NODE_EXTRA_CA_CERTS=/" + caFile,
+}
+
+// TrustFiles is what makes a guest with no kernel, and so no init, trust the CA: the files its init
+// would have written. under is the image they go over, whose own CAs stay trusted.
+func TrustFiles(under oci.Tree, caPEM []byte) ([]oci.File, error) {
+	at, bundle, err := under.Read(caBundle)
+	if err != nil {
+		return nil, err
+	}
+	if len(bundle) > 0 && bundle[len(bundle)-1] != '\n' {
+		bundle = append(bundle, '\n')
+	}
+	return []oci.File{
+		{Name: caFile, Mode: 0o644, Data: caPEM},
+		{Name: at, Mode: 0o644, Data: append(bundle, caPEM...)},
+	}, nil
+}
+
+// TrustEnv is env with trustEnv's variables, but those it sets itself.
+func TrustEnv(env []string) []string {
+	out := slices.Clone(env)
+	for _, kv := range trustEnv {
+		key, _, _ := strings.Cut(kv, "=")
+		if !slices.ContainsFunc(env, func(have string) bool { return strings.HasPrefix(have, key+"=") }) {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // Kernel is the archive of the kernel (boot/vmlinuz-virt, all built in: no initramfs, no modules),

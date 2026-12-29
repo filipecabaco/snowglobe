@@ -152,9 +152,9 @@ func TestFlattenPutsFilesOverTheLayersKnowingTheirs(t *testing.T) {
 	base := layer(File{Name: "lib", Dir: true, Mode: 0o755}, File{Name: "lib/a", Data: []byte("old")}, File{Name: "gone", Data: []byte("x")})
 	second := layer(File{Name: ".wh.gone"})
 	var out bytes.Buffer
-	err := Flatten([]Layer{base, second}, func(has func(string) bool) ([]File, error) {
-		if !has("lib/a") || has("gone") || has("usr") {
-			t.Errorf("lib/a %v, gone %v, usr %v", has("lib/a"), has("gone"), has("usr"))
+	err := Flatten([]Layer{base, second}, func(under Tree) ([]File, error) {
+		if !under.Has("lib/a") || under.Has("gone") || under.Has("usr") {
+			t.Errorf("lib/a %v, gone %v, usr %v", under.Has("lib/a"), under.Has("gone"), under.Has("usr"))
 		}
 		return []File{{Name: "lib/a", Data: []byte("new")}, {Name: "usr/b", Data: []byte("b")}}, nil
 	}, t.TempDir(), &out)
@@ -174,8 +174,37 @@ func TestFlattenPutsFilesOverTheLayersKnowingTheirs(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 
-	failing := func(func(string) bool) ([]File, error) { return nil, io.ErrUnexpectedEOF }
+	failing := func(Tree) ([]File, error) { return nil, io.ErrUnexpectedEOF }
 	if err := Flatten([]Layer{base}, failing, t.TempDir(), io.Discard); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A top layer can read what is under it, through the links images make of their directories.
+func TestTheTopLayerReadsWhatIsUnderIt(t *testing.T) {
+	base := FilesLayer([]File{
+		{Name: "etc/pki/bundle.pem", Mode: 0o644, Data: []byte("old")},
+		{Name: "etc/pki/link.crt", Linkname: "bundle.pem"},
+		{Name: "etc/ssl/certs", Linkname: "../pki"},
+		{Name: "abs", Linkname: "/etc/ssl/certs/link.crt"},
+		{Name: "loop", Linkname: "loop"},
+	})
+	newer := FilesLayer([]File{{Name: "etc/pki/bundle.pem", Mode: 0o644, Data: []byte("new")}})
+	err := Flatten([]Layer{base, newer}, func(under Tree) ([]File, error) {
+		for _, name := range []string{"etc/pki/bundle.pem", "etc/ssl/certs/link.crt", "/abs"} {
+			if at, data, err := under.Read(name); err != nil || at != "etc/pki/bundle.pem" || string(data) != "new" {
+				t.Errorf("%s: %s %q %v", name, at, data, err)
+			}
+		}
+		if at, data, err := under.Read("etc/ssl/certs/none"); err != nil || at != "etc/pki/none" || data != nil {
+			t.Errorf("a missing file: %s %q %v", at, data, err)
+		}
+		if _, _, err := under.Read("loop"); err == nil {
+			t.Error("a link to itself was read")
+		}
+		return nil, nil
+	}, t.TempDir(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
 	}
 }

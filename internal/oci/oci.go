@@ -580,17 +580,61 @@ type node struct {
 	link  *node // for a hard link, the file it was made to
 }
 
+// Tree is what the layers under a top layer hold, for making that layer's files.
+type Tree struct {
+	nodes map[string]*node
+}
+
+// Has tells whether the tree has a path (a link in the path isn't followed).
+func (t Tree) Has(name string) bool { return t.nodes[name] != nil }
+
+// Read is a file's contents and the name it has once the links in its path are followed: that name
+// and nothing where there is no such file.
+func (t Tree) Read(name string) (at string, data []byte, err error) {
+	todo := strings.Split(strings.Trim(path.Clean("/"+name), "/"), "/")
+	for links := 0; len(todo) > 0; {
+		next := path.Join(at, todo[0])
+		todo = todo[1:]
+		n := t.nodes[next]
+		if n == nil || n.h.Typeflag != tar.TypeSymlink {
+			at = next
+			continue
+		}
+		links++
+		if links > 40 {
+			return "", nil, fmt.Errorf("%s: too many links", name)
+		}
+		to := n.h.Linkname
+		if !path.IsAbs(to) {
+			to = path.Join("/", at, to)
+		}
+		todo = append(strings.Split(strings.Trim(path.Clean(to), "/"), "/"), todo...)
+		at = ""
+	}
+	n := t.nodes[at]
+	if n != nil && n.link != nil {
+		n = n.link
+	}
+	if n == nil {
+		return at, nil, nil
+	}
+	if n.h.Typeflag != tar.TypeReg {
+		return at, nil, fmt.Errorf("%s: not a file", at)
+	}
+	data, err = os.ReadFile(n.data)
+	return at, data, err
+}
+
 // Flatten writes the image's filesystem (its layers applied in order, whiteouts honoured) as one tar
-// to w. With top, the files it returns go over the layers' own: has tells it what paths those have
-// (a link in the path isn't followed). File contents wait in tmp meanwhile.
+// to w. With top, the files it returns go over the layers' own, which it is given. File contents wait in tmp meanwhile.
 //
 //nolint:gocognit,gocyclo // one pass over the layers applying whiteouts in place: the steps share the node map and the open layer
-func Flatten(layers []Layer, top func(has func(name string) bool) ([]File, error), tmp string, w io.Writer) error {
+func Flatten(layers []Layer, top func(under Tree) ([]File, error), tmp string, w io.Writer) error {
 	nodes := map[string]*node{}
 	if top != nil {
 		// Opened after the layers under it, so it finds their files
 		layers = append(slices.Clip(layers), func() (io.ReadCloser, error) {
-			files, err := top(func(name string) bool { return nodes[name] != nil })
+			files, err := top(Tree{nodes})
 			if err != nil {
 				return nil, err
 			}
