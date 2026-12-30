@@ -5,11 +5,13 @@
           <ol>
             <li><strong>Boot layer.</strong> snowglobe adds a kernel, an initramfs that mounts the root filesystem
               over 9p, and BusyBox's <code>init</code> and <code>getty</code> with a terminal running your command, as
-              files on top of your image's layers. Nothing runs in the image.</li>
+              files on top of your image's layers. Nothing runs in the image. With
+              <a href="../building/#kernel"><code>--kernel none</code></a> there is none of this: the machine starts
+              your command itself and answers its system calls.</li>
             <li><strong>Filesystem.</strong> The flattened layers become a 9p filesystem: a JSON tree and one
               compressed blob per unique file, fetched on demand. Files of 2 MiB and more are split into
               content-defined chunks, so a read fetches only what it covers.</li>
-            <li><strong>Snapshot.</strong> The guest boots headless until the app is ready, and the whole machine is
+            <li><strong>Snapshot.</strong> The guest starts headless until the app is ready, and the whole machine is
               saved. Visitors, <code>snowglobe run</code>, bundles and <code>snowglobe mcp</code> all restore it.</li>
             <li><strong>Machines.</strong> Natively, the snapshot's memory becomes an image the host maps
               copy-on-write into every instance, and a template restores once and forks a machine per command, per

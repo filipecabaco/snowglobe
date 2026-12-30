@@ -21,7 +21,7 @@
   <meta name="twitter:description" content="Run a Docker image in a browser tab, with no Docker and no server. Fifteen live runs.">
   <meta name="twitter:image" content="<%= @site %>/og.png">
   <meta name="twitter:image:alt" content="snowglobe: real programs, sandboxed in your browser">
-  <meta name="description" content="Fifteen real programs running on Linux in your browser, each packaged from a Dockerfile. No Docker to install, no server.">
+  <meta name="description" content="Fifteen real Linux programs running in your browser, each packaged from a Dockerfile. No Docker to install, no server.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230d0d0d'/%3E%3Ccircle cx='8' cy='8' r='3.2' fill='%23d6300c'/%3E%3C/svg%3E">
   <link rel="preload" href="fonts/Switzer-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="xterm/xterm.css">
@@ -193,9 +193,9 @@
     <main>
         <section class="hero">
           <h1>Real programs, sandboxed in your&nbsp;browser.</h1>
-          <p class="lede">Each run below is a whole Linux machine, packaged from a Dockerfile and emulated
-            in WebAssembly right in this tab. No server runs it, its only way out is your browser's own
-            requests, and closing it throws the machine away.</p>
+          <p class="lede">Each run below is a real Linux program, packaged from a Dockerfile and run on a
+            machine emulated in WebAssembly, right in this tab. No server runs it, its only way out is your
+            browser's own requests, and closing it throws the machine away.</p>
           <p class="aside-note">Run one here to type into it, or open it in a window of its own. It is a 64-bit ARM CPU in
             emulation, so it is slower than native; every number and transcript below was measured and
             recorded when this site was built.</p>
@@ -253,9 +253,9 @@ $ go install github.com/filipecabaco/snowglobe/cmd/snowglobe@latest</pre></div>
                   visitor's terminal gets. Labels say when the program is ready, and which commands to exercise
                   so their files are preloaded and their code is compiled at the start. The Python run's Dockerfile, exercise list shortened:</p>
 <pre><span class="dim"># examples/python/Dockerfile</span>
-FROM alpine:3.24.2
-RUN apk add --no-cache python3 &amp;&amp; \
-    python3 -m venv /opt/venv &amp;&amp; \
+FROM alpine:3.24.4
+RUN apk add --no-cache python3 py3-numpy py3-pandas &amp;&amp; \
+    python3 -m venv --system-site-packages /opt/venv &amp;&amp; \
     /opt/venv/bin/pip install --no-cache-dir rich==15.0.0
 ENV LANG=C.UTF-8 PATH=/opt/venv/bin:$PATH
 WORKDIR /root
@@ -268,32 +268,32 @@ LABEL snowglobe.title="Python + Rich in the browser" \
             <div class="step">
               <h3>Build</h3>
               <div>
-                <p>It adds a kernel and a 9p boot layer, converts the image, boots it headless until the ready
-                  text appears, snapshots it, then types the exercises and measures what they read. With
+                <p>It converts the image's files, starts the program headless until the ready text appears,
+                  snapshots it, then types the exercises and measures what they read. The program runs on a
+                  Linux kernel, or on its own with <code>--kernel none</code>, as most runs here do. With
                   <code>--builder native</code> it needs no Docker: it pulls the image from its registry (or reads a
-                  saved archive) and boots it here. An excerpt of the real log from this site's build:</p>
-<pre>$ snowglobe build examples/python --out dist/python
+                  saved archive). An excerpt of the real log from this site's build:</p>
+<pre>$ snowglobe build examples/python --kernel none --out dist/python
 
 ==&gt; Resolve source image
     command: 'python3'
     ready:   "&gt;&gt;&gt; "
     memory:  512 MB
     network: none
-==&gt; Add boot layer
+    kernel:  none (the command runs on its own, with no kernel)
 ==&gt; Convert to a 9p filesystem
-    5984 entries, 157 MB uncompressed, 4842 unique files
+    9243 entries, 173 MB uncompressed, 7267 unique files
 ==&gt; Assemble page
 ==&gt; Boot and snapshot
-App ready on hvc0 after 46.8s
-Saved /out/system/state.bin.zst (14 MB)
-Settled after the snapshot (0 files, 2.6s)
-Exercising: t = Table("language", "year")… (0 files, 0.7s)
-Exercising: Syntax("def fib(n):…", "python") (4 files, 1.1s)
+Starting python3 in user mode (no kernel) on 4 CPU(s) ...
+App ready after 1.62s (user mode)
+Saved /out/system/state.bin.zst (3 MB)
+Exercising: from rich import inspect; inspect(str.split) (31 files, 0.8s)
+Exercising: 1 / 0 (0 files, 0.3s)
+JIT profile: 240 pages
 ==&gt; Write warm pack
-    warm.pack: 4 files, 0.6 MB, in the order a restored machine first read them
-    first read by: Syntax…     4 files   0.6 MB
-    read only while booting  286 files   4.0 MB  (not packed: fetched on demand)
-    never read              4055 files  43.5 MB
+    warm.pack: 1180 files, 24.4 MB, in the order a restored machine first read them
+    never read              6087 files  34.0 MB  (fetched on demand)
 
 dist/python is ready to deploy.</pre>
               </div>
@@ -440,7 +440,7 @@ $ snowglobe apply</pre>
       { dir: "typescript", tag: "Node 24, tsx and Zod, online", name: "TypeScript + Zod", stack: "Node 24 and tsx, with Zod installed; fetch() and WebSockets go out through your browser.", show: [2, 3, 7, 8, 9] },
       { dir: "go", tag: "Game of Life with Bubble Tea", name: "Go + Bubble Tea", stack: "An interactive Game of Life built with Bubble Tea and Lip Gloss.", show: "screen" },
       { dir: "rust", tag: "jtab: JSON as tables, with clap", name: "Rust + clap", stack: "jtab, a CLI rendering JSON as tables: clap, serde_json, comfy-table.", show: [0, 1], command: "sh, with jtab on the PATH" },
-      { dir: "java", tag: "jshell with Gson", name: "Java + Gson", stack: "jshell on OpenJDK 11 with Gson on the classpath.", show: [1, 3, 4, 5] },
+      { dir: "java", tag: "jshell with Gson", name: "Java + Gson", stack: "jshell on OpenJDK 21 with Gson on the classpath.", show: [1, 3, 4, 5] },
       { dir: "duckdb", tag: "Analytical SQL over CSV, Parquet and JSON", name: "DuckDB", stack: "The DuckDB CLI in the tab: analytical SQL, with CSV, JSON and Parquet files written and read back, offline.", show: [0, 1, 2, 3] },
       { dir: "web", tag: "React 19 with Vite, on Node 24", name: "React + Vite", stack: "Node 24 from Alpine's packages and a React app with Vite and supabase-js installed: built offline in the tab, served on the machine's network address, and rebuilt on every change.", show: [0, 1, 2], command: "sh, in the React app at /root/app, served on port 4173" },
       { dir: "curl", tag: "A shell online through your browser", name: "curl + jq", stack: "Plain Alpine packages in a shell, online through your browser: curl against live APIs, piped into jq.", show: [0, 1, 2, 3], command: "sh, with curl and jq from Alpine's packages" },

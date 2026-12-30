@@ -4,9 +4,9 @@
             Labels in it, or flags on <code>snowglobe build</code>, tell snowglobe how to snapshot it.</p>
 
           <h2 class="h3" id="dockerfile">Describe it in the Dockerfile</h2>
-          <p>Labels let an image describe itself. A flag on the command line overrides its label. This is the
-            Python demo's whole Dockerfile:</p>
-          <pre>FROM alpine:3.24.2
+          <p>Labels let an image describe itself. A flag on the command line overrides its label. A whole
+            Dockerfile for a Python prompt:</p>
+          <pre>FROM alpine:3.24.4
 RUN apk add --no-cache python3
 CMD ["python3"]
 LABEL snowglobe.title="Python in the browser" \
@@ -26,15 +26,32 @@ LABEL snowglobe.title="Python in the browser" \
           <p><code>--cmd</code> swaps the program without touching the image. It also drops the image's
             <code>ready</code> and <code>exercise</code> labels, which belonged to the image's own command.</p>
 
+          <h2 class="h3" id="kernel">With a kernel, or without</h2>
+          <p>By default a site boots a Linux kernel and your command runs on it. With <code>--kernel none</code>
+            (or <code>snowglobe.kernel="none"</code>) there is no kernel: the command runs on its own, and the machine
+            answers its system calls. The snapshot is smaller, there is no kernel to boot, and system calls cost
+            less.</p>
+          <pre>snowglobe build ./my-app --kernel none</pre>
+          <ul>
+            <li><strong>Try it first</strong> for one program and what it starts. Most of the runs on the front page
+              are built this way: Python, Node, Java, Elixir, Postgres, DuckDB and more.</li>
+            <li><strong>Keep the kernel</strong> for a program that watches files with inotify (Vite's dev server),
+              for a job's memory, CPU and process limits, or to run natively
+              <a href="../running/#hardware">in hardware</a>.</li>
+            <li><strong>Several CPUs</strong> work both ways, with <code>--cpus</code>.</li>
+            <li><strong>Memory:</strong> a program of many processes may need more RAM without a kernel. Set
+              <code>snowglobe.nokernel-memory</code> in the image for that case.</li>
+          </ul>
+          <p>What programs can use without a kernel, and what is missing, is in
+            <a href="https://armless.dev/docs/user-mode">armless's docs</a>.</p>
+
           <h2 class="h3" id="freed-memory">Freed memory stays out of the snapshot</h2>
           <p>Memory the guest freed would still hold what it held: a package manager's caches, a compiler's
             work, a secret a setup step read. The guest's kernel zeroes each page as it frees it
-            (<code>init_on_free</code>), so none of that reaches the snapshot. A site with a kernel also has free page
-            reporting: the kernel reports the free memory to the machine in 2 MiB blocks, and the machine gives
-            those pages back. The build lets the guest idle a few seconds before saving, so the last of it is
-            reported. The guest keeps all of its memory: it can use those pages again at any time.</p>
-          <p>A snapshot restores only onto the devices it was saved with, so sites built before this have no such
-            device and restore as they are. Rebuild a site to make its snapshot smaller.</p>
+            (<code>init_on_free</code>), so none of that reaches the snapshot. It also reports free memory to the
+            machine in 2 MiB blocks, and the machine gives those pages back. The build lets the guest idle a few
+            seconds before saving, so the last of it is reported. Without a kernel, the machine zeroes and gives back
+            the pages itself. The guest keeps all of its memory: it can use those pages again at any time.</p>
 
           <h2 class="h3" id="exercises">Exercises and the warm pack</h2>
           <p>The guest fetches its files on demand. To hide that wait, every site preloads a
@@ -100,8 +117,8 @@ snowglobe build examples/python --extender python.ext</pre>
             first visit. Such a site can't run inside another page's frame.</p>
 
           <h2 class="h3" id="image-services">Services in the image</h2>
-          <p>The guest boots with BusyBox's <code>init</code> and no service manager, so the app is ready seconds
-            after the kernel starts.</p>
+          <p>There is no service manager: a site with a kernel boots with BusyBox's <code>init</code>, and one
+            without starts your command directly.</p>
           <ul>
             <li>Services an image enables for OpenRC do not start. Start them from the command, as the Postgres and
               Elixir examples' start scripts do.</li>

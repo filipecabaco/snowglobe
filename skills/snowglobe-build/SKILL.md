@@ -20,7 +20,7 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 |---|---|---|
 | `--cmd CMD` | | Program to run (default: image ENTRYPOINT + CMD). Drops the image's ready and exercise labels. |
 | `--ready TEXT` | `snowglobe.ready` | Console text that means "snapshot now". Default: 5 s of quiet. |
-| `--exercise CMD` (repeat) | `snowglobe.exercise` (JSON array) | Commands typed after the snapshot; files they read are preloaded and, on one CPU, the code they run is compiled at the start. |
+| `--exercise CMD` (repeat) | `snowglobe.exercise` (JSON array) | Commands typed after the snapshot; files they read are preloaded and the code they run is compiled at the start. |
 | `--warm REGEX` | `snowglobe.warm` | Extra guest paths to preload. |
 | `--extender FILE\|URL` (repeat) | `snowglobe.extender` (JSON array of image paths) | What earlier runs of the same programs compiled (`snowglobe learn`): faster, same results. See snowglobe-tuning. |
 | `--machine JSON` | `snowglobe.machine` | armless's options for the speed of the page's machine, e.g. `{"jit_threshold":8192}`. Leave it out unless measured: see snowglobe-tuning. |
@@ -28,6 +28,7 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 | `--memory MB` | `snowglobe.memory` | Guest RAM, default 512. |
 | `--cpus N` | `snowglobe.cpus` | 1 to 8, default 1. |
 | `--build-cpus N` | `snowglobe.build-cpus` | CPUs for boot and warm-up, default max(`--cpus`, 4). |
+| `--kernel none` | `snowglobe.kernel` | No guest kernel: the command runs on its own. Smaller snapshot, cheaper system calls. Keep the kernel for inotify (Vite's dev server), job memory/CPU/process limits, or running in hardware. |
 | `--network fetch` | `snowglobe.network` | Give the guest a network (default `none`). See snowglobe-networking. |
 | `--tunnel [HOST:]PORT=URL` | `snowglobe.tunnels` (JSON array) | Raw TCP over a WebSocket. |
 | `--tunnel-token URL` | `snowglobe.tunnel-token` | Token endpoint for `{token}` in tunnel URLs. |
@@ -37,7 +38,7 @@ The image must be 64-bit ARM Alpine. Docker is the default builder; `--builder n
 | `--builder docker\|native` | | Builder. |
 
 ```dockerfile
-FROM alpine:3.24.2
+FROM alpine:3.24.4
 RUN apk add --no-cache python3
 CMD ["python3"]
 LABEL snowglobe.title="Python" snowglobe.ready=">>> " \
@@ -46,7 +47,7 @@ LABEL snowglobe.title="Python" snowglobe.ready=">>> " \
 
 ## Gotchas
 
-- The guest boots with BusyBox init and no service manager: OpenRC services do not start. Start servers from the command.
+- There is no service manager, with a kernel or without: OpenRC services do not start. Start servers from the command.
 - Do slow one-time setup (`initdb`, migrations) in a Dockerfile `RUN`, where it runs at native speed, not in emulation.
 - More than one CPU needs `--cpus`; in a browser the page then makes itself cross-origin isolated with a service worker.
 - Everything the guest knows ships in the snapshot, including passwords in its environment.
