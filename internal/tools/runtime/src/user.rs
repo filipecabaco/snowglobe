@@ -41,6 +41,9 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(300);
 const DEFAULT_ENV: [&str; 3] = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=xterm-256color"];
 /// A job is done when the program has printed and then waited for input this long
 const QUIET: Duration = Duration::from_millis(150);
+/// The same for a program with a prompt that is not back: a new one (Python's "..."), or an answer
+/// still being worked out, which on a busy host may look like waiting for longer than QUIET
+const QUIET_AWAITING_PROMPT: Duration = Duration::from_secs(2);
 const DETACH_KEY: u8 = 0x1d; // ctrl-]
 /// The hostname of a site whose name has nothing a hostname can keep
 const DEFAULT_HOSTNAME: &str = "snowglobe";
@@ -236,12 +239,22 @@ pub struct Shared {
     changed: Condvar,
     /// The site whose program a restart_app starts afresh (`fresh`), and its ready text
     app: Option<(Site, Option<String>)>,
+    /// What its terminal showed when the site was saved
+    saved: Vec<u8>,
 }
 
 impl Shared {
     /// For a machine of `site`, which a restart_app can start its program again in
     pub fn for_site(site: &Site) -> Shared {
-        Shared { app: Some((site.clone(), crate::run::ready_text(site))), ..Shared::default() }
+        let saved = site.file("system/console.bin").map(|c| c.into_owned()).unwrap_or_default();
+        Shared { app: Some((site.clone(), crate::run::ready_text(site))), saved, ..Shared::default() }
+    }
+
+    /// The prompt the program waits at: the last line of its terminal, which nothing changed yet
+    /// if it printed nothing since the restore (a long run's last screenful is enough)
+    fn prompt(&self, io: &Io) -> String {
+        let screen = if io.output.is_empty() { &self.saved } else { &io.output };
+        shown(&screen[screen.len().saturating_sub(4096)..]).rsplit('\n').next().unwrap_or_default().trim().to_string()
     }
 }
 
@@ -269,8 +282,10 @@ struct Io {
     resize: Option<(u16, u16)>,
     /// Everything the program printed since the restore
     output: Vec<u8>,
-    /// When it last printed, and whether it has waited for input since
+    /// When it last printed, when it last worked (ran for a whole turn, or waited for a
+    /// file or a sleep to end), and whether it has waited for input since both
     last_output: Option<Instant>,
+    last_ran: Option<Instant>,
     waiting: bool,
     /// Where its output goes as it comes too: the terminal of a `snowglobe run`, an attach
     watchers: Vec<Watcher>,
@@ -284,6 +299,23 @@ struct Io {
     compiled: Vec<std::sync::mpsc::Sender<Vec<Page>>>,
     /// Restarts of the program asked for (a template's restart_app)
     restarts: Vec<RestartReply>,
+}
+
+impl Io {
+    /// Whether the command typed at `mark` of the output is done: it printed a newline (a REPL
+    /// redraws the line it reads with none, then handles Enter: a newline, its answer and its
+    /// prompt), and is back at a prompt like `prompt`, or waits for input, not working, for a
+    /// while. That it waits is little to go by: a thread of its own may read the keys (jshell),
+    /// and wait for the next while the others work the answer out.
+    fn answered(&self, mark: usize, prompt: &str) -> bool {
+        let quiet = |at: Option<Instant>, long| at.is_none_or(|t| t.elapsed() >= long);
+        let printed = &self.output[mark..];
+        if !printed.contains(&b'\n') || !quiet(self.last_output, QUIET) {
+            return false;
+        }
+        let long = if prompt.is_empty() { QUIET } else { QUIET_AWAITING_PROMPT };
+        crate::run::back_at_prompt(printed, prompt) || self.waiting && quiet(self.last_output, long) && quiet(self.last_ran, long)
+    }
 }
 
 /// A job asked for, and where its answer goes
@@ -660,12 +692,8 @@ pub fn run(args: &Args, site: &Site, spec: &Spec, title: &str, image: Option<ima
         // echo and the prompt after it. The run ends after the last answer
         let s = shared.clone();
         std::thread::spawn(move || {
-            // The program's prompt: the last line it drew before the first command, then the
-            // last line of each answer
-            let mut prompt = {
-                let io = s.io.lock().unwrap();
-                shown(&io.output).rsplit('\n').next().unwrap_or_default().trim().to_string()
-            };
+            // The program's prompt: the one it waits at, then the last line of each answer
+            let mut prompt = s.prompt(&s.io.lock().unwrap());
             let mut out = std::io::stdout();
             for line in std::io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
@@ -677,8 +705,7 @@ pub fn run(args: &Args, site: &Site, spec: &Spec, title: &str, image: Option<ima
                 s.changed.notify_all();
                 let begun = Instant::now();
                 loop {
-                    let quiet = io.last_output.is_some_and(|t| t.elapsed() >= QUIET);
-                    if io.output[mark..].contains(&b'\n') && io.waiting && quiet || io.ended.is_some() {
+                    if io.answered(mark, &prompt) || io.ended.is_some() {
                         break;
                     }
                     if begun.elapsed() > BUILD_TIMEOUT {
@@ -832,10 +859,12 @@ fn stretch(
                         let p = smp.lock();
                         (p.waiting_for_input(), p.waiting_on_blobs())
                     };
-                    if !io.waiting && waiting {
-                        io.waiting = true;
+                    if !waiting {
+                        io.last_ran = Some(Instant::now());
+                    } else if !io.waiting {
                         shared.changed.notify_all();
                     }
+                    io.waiting = waiting;
                     // Until a deadline, or input. A file's contents on their way (a page touched
                     // for the first time, as the first command after a restore does many times)
                     // come from the site's directory in about a millisecond: look again that soon,
@@ -848,7 +877,11 @@ fn stretch(
                         let _ = shared.changed.wait_timeout(io, wait);
                     }
                 },
-                Status::Running => {},
+                // Still at work at the end of its turn
+                Status::Running => {
+                    io.last_ran = Some(Instant::now());
+                    io.waiting = false;
+                },
             }
         };
         // Every thread back in the process (for a save), and the other CPUs' threads end
@@ -1303,18 +1336,13 @@ fn serve(shared: &Arc<Shared>, host: &Arc<armless::native::NativeHost>, stream: 
     let begun = Instant::now();
     let mut io = shared.io.lock().unwrap();
     let mark = io.output.len();
-    // The prompt it waits at: the last line it drew before this command (a long run's last
-    // screenful is enough)
-    let prompt = shown(&io.output[mark.saturating_sub(4096)..]).rsplit('\n').next().unwrap_or_default().trim().to_string();
+    let prompt = shared.prompt(&io);
     io.input.extend(command.as_bytes());
     io.input.push_back(b'\n');
     io.waiting = false;
     shared.changed.notify_all();
-    // Done when it printed a newline (a REPL redraws the line it reads with none, then handles
-    // Enter: a newline, its answer and its prompt), then waited for input for a while
     let output = loop {
-        let quiet = io.last_output.is_some_and(|t| t.elapsed() >= QUIET);
-        if io.output[mark..].contains(&b'\n') && io.waiting && quiet {
+        if io.answered(mark, &prompt) {
             break Some(io.output[mark..].to_vec());
         }
         if io.ended.is_some() || begun.elapsed() > timeout {
@@ -1338,6 +1366,35 @@ fn shown(b: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::testing::{self, EMPTY_FS};
+
+    #[test]
+    fn a_command_is_answered_once_the_program_waits_and_no_longer_works() {
+        let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
+        let mut io = Io { output: b"1 + 1\r\n".to_vec(), last_output: ago(5000), waiting: true, ..Io::default() };
+        assert!(io.answered(0, "jshell>"), "it waits, and has not worked since");
+        assert!(!io.answered(7, "jshell>"), "nothing printed since the command");
+        // A thread reads the keys, another works the answer out
+        io.last_ran = ago(500);
+        assert!(!io.answered(0, "jshell>"));
+        assert!(io.answered(0, ""), "a program with no prompt");
+        io.waiting = false;
+        assert!(!io.answered(0, "jshell>"));
+        // Back at its prompt, whatever its other threads do
+        io.output.extend(b"$1 ==> 2\r\n\r\njshell> ");
+        assert!(io.answered(0, "jshell>"));
+        io.last_output = ago(20);
+        assert!(!io.answered(0, "jshell>"), "still printing");
+    }
+
+    #[test]
+    fn the_first_commands_prompt_is_the_one_the_site_was_saved_at() {
+        let (_, site) = testing::site("user-prompt", &[("run.json", b"{}"), ("system/console.bin", b"Welcome\r\n\x1b[?2004h\r\njshell> ")]);
+        let shared = Shared::for_site(&site);
+        let mut io = Io::default();
+        assert_eq!(shared.prompt(&io), "jshell>");
+        io.output.extend(b"1 + 1\r\n2\r\n   ...> ");
+        assert_eq!(shared.prompt(&io), "...>");
+    }
 
     #[test]
     fn a_sites_name_makes_its_hostname() {

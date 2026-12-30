@@ -67,6 +67,12 @@ fn at_prompt(printed: &[u8], shape: &str) -> bool {
     printed.contains(&b'\n') && line.ends_with(shape)
 }
 
+/// Whether what a command printed ends at a prompt like `prompt`, the one before it (`at_prompt`).
+pub(crate) fn back_at_prompt(printed: &[u8], prompt: &str) -> bool {
+    let shape = prompt_shape(prompt);
+    !shape.is_empty() && at_prompt(printed, &shape)
+}
+
 /// What a command printed, from everything the terminal showed after it was typed: the echoed
 /// command line and the prompt left waiting after it are the terminal's, not the command's, so
 /// they're cut. Also the prompt now waiting, when it isn't `prompt` any more.
