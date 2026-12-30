@@ -17,7 +17,7 @@ The catch: guests are 64-bit ARM Alpine images, emulated by [armless](https://gi
 (ARM compiled to WebAssembly), so they run slower than native.
 
 **[▶ Try the demos](https://snowglobe.build/)**: [Conduit + Supabase](examples/conduit/) (a blogging app and its backend in one VM), Supabase (its native stack and a small app on it), Elixir IEx, PostgreSQL, Elixir + Postgres, Python + Rich, TypeScript + Zod,
-Go + Bubble Tea, Rust + clap, Java + Gson, DuckDB, React + Vite, curl + jq (plain Alpine tools, online through your browser),
+Go + Bubble Tea, Rust + clap, Clojure + data.json, DuckDB, React + Vite, curl + jq (plain Alpine tools, online through your browser),
 and Ollama and llama.cpp on your GPU, each a small project in [`examples/`](examples) running in the browser.
 
 **[📖 Read the docs](https://snowglobe.build/docs/)**: getting started, building,

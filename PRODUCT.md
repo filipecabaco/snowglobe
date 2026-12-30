@@ -44,7 +44,7 @@ shell, not a subset runtime: the real program built from a Dockerfile.
   the README links into it rather than repeating it.
 - Each demo build emits measured data: `warm-report.json` (files read by phase) and the snapshot.
 - Demos: Conduit (a blogging app on Supabase, in one VM), Supabase (the CLI's native stack and a notes app on it), Elixir IEx (plain IEx from Alpine packages), PostgreSQL (psql against a Postgres 18 server), Elixir + Postgres (Ecto/Postgrex, PostgreSQL 18 in the guest), Python + Rich, TypeScript + Zod (tsx), Go + Bubble Tea
-  (Game of Life), Rust + clap (jtab), Java + Gson (jshell, OpenJDK 21), DuckDB, React + Vite, curl + jq (a shell, network on), Ollama and
+  (Game of Life), Rust + clap (jtab), Clojure + data.json (its REPL, OpenJDK 21), DuckDB, React + Vite, curl + jq (a shell, network on), Ollama and
   llama.cpp (on the visitor's GPU).
 - Repository: https://github.com/filipecabaco/snowglobe. Site: https://snowglobe.build/
 
@@ -52,7 +52,7 @@ shell, not a subset runtime: the real program built from a Dockerfile.
 
 - Everything runs emulated on 64-bit ARM (translated to WebAssembly as it runs): slower than native. Cold loads take seconds (a CDN
   cache miss right after a deploy can take ~15 s); commands take tens of milliseconds (Rust) to
-  several seconds (Java snippets compile with javac).
+  several seconds (Python's first import of numpy and pandas).
 - Networking is opt-in per run (`--network fetch`): HTTP(S) and WebSockets leave as the visitor's own
   browser requests (CORS applies); other TCP only to the destinations the site tunnels over
   WebSockets (`--tunnel`), with per-connection tokens so no credential ships with the site;

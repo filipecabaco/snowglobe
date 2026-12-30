@@ -34,7 +34,7 @@ defmodule Cards do
     end)
   end
 
-  # The prompt runs to the first space after it ("iex(1)>", ">>>", "~ $", "jshell>")
+  # The prompt runs to the first space after it ("iex(1)>", ">>>", "~ $", "user=>")
   defp dim_prompt(line, %Regex{} = pattern) do
     [prefix] = Regex.run(pattern, line)
     split(line, String.length(prefix))
@@ -44,7 +44,7 @@ defmodule Cards do
     after_prompt = String.slice(line, String.length(prompt)..-1//1)
     extra = after_prompt |> String.split(" ", parts: 2) |> hd() |> String.length()
     # "iex(" and similar need the rest of the token ("1)>")
-    length = if String.ends_with?(prompt, " ") or prompt in [">>>", "jshell>"], do: String.length(prompt), else: String.length(prompt) + extra
+    length = if String.ends_with?(prompt, " ") or prompt in [">>>", "user=>"], do: String.length(prompt), else: String.length(prompt) + extra
     split(line, length)
   end
 
