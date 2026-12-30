@@ -1,4 +1,4 @@
-# Clojure + data.json: Clojure's own REPL on OpenJDK 21, with data.json on the classpath.
+# Clojure + data.json: Clojure's own REPL on OpenJDK 21, with data.json loaded as json.
 FROM alpine:3.24.4
 
 RUN apk add --no-cache openjdk21-jre-headless
@@ -15,9 +15,11 @@ ADD --checksum=sha256:0938c730961d32b331ea7e5cd7c6a822c0a889def79d1c3f2af4dd201f
 
 ENV LANG=C.UTF-8 PATH=/usr/lib/jvm/default-jvm/bin:$PATH
 WORKDIR /root
-CMD ["java", "-Xshare:auto", "-XX:TieredStopAtLevel=1", "-cp", "/opt/lib/*", "clojure.main"]
+# Loading data.json compiles its source, which takes seconds in emulation: do it before the snapshot
+CMD ["java", "-Xshare:auto", "-XX:TieredStopAtLevel=1", "-cp", "/opt/lib/*", "clojure.main", \
+     "-e", "(require '[clojure.data.json :as json])", "-r"]
 
 LABEL snowglobe.title="Clojure + data.json in the browser" \
       snowglobe.ready="user=> " \
       snowglobe.memory="768" \
-      snowglobe.exercise='["(require \u0027[clojure.data.json :as json])", "(json/write-str {:name \"Ada\" :born 1815})", "(json/read-str \"{\\\"x\\\": 3, \\\"y\\\": 4}\" :key-fn keyword)", "(->> (range 1 11) (filter odd?) (map #(* % %)) (reduce +))", "(take 10 (map first (iterate (fn [[a b]] [b (+ a b)]) [0 1])))", "(sort-by val > (frequencies \"snowglobe\"))", "(reduce + (pmap #(reduce + (range %)) (range 200)))", "(/ 1 0)"]'
+      snowglobe.exercise='["(json/write-str {:name \"Ada\" :born 1815})", "(json/read-str \"{\\\"x\\\": 3, \\\"y\\\": 4}\" :key-fn keyword)", "(->> (range 1 11) (filter odd?) (map #(* % %)) (reduce +))", "(take 10 (map first (iterate (fn [[a b]] [b (+ a b)]) [0 1])))", "(sort-by val > (frequencies \"snowglobe\"))", "(reduce + (pmap #(reduce + (range %)) (range 200)))", "(/ 1 0)"]'
