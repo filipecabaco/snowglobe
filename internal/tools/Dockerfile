@@ -22,8 +22,8 @@ WORKDIR /tools
 # The browser runtime, pinned and integrity-checked: armless (armless.js, armless.wasm,
 # armless-smp.wasm, armless-gpu.js, and the Vulkan driver a build puts into the guest of a site with
 # --gpu on) from its release, and xterm.js from npm
-ADD --checksum=sha256:61f2fe071db6742ab7ab55038bd5c7d49f9df7827a8a4b85e9a58e25093a5105 \
-    https://github.com/filipecabaco/armless/releases/download/armless-v0.42.0/armless-web.tar.gz /tmp/armless-web.tar.gz
+ADD --checksum=sha256:c4a722215d9984b97dd1c0293ab56c36a64eba3fab04a74cfbde0663ae5a97d7 \
+    https://github.com/filipecabaco/armless/releases/download/armless-v0.43.0/armless-web.tar.gz /tmp/armless-web.tar.gz
 ADD --checksum=sha256:908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6 \
     https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz /tmp/xterm.tgz
 ADD --checksum=sha256:26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0 \

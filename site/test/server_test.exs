@@ -59,7 +59,9 @@ defmodule SiteServerTest do
           {"/docs/building", "/docs/building/"},
           {"/docs/building/index.html", "/docs/building/"},
           {"/fleet?x=1", "/fleet/?x=1"},
-          {"/python", "/python/"}
+          {"/python", "/python/"},
+          {"/java/?embed", "/clojure/?embed"},
+          {"/card/java/", "/card/clojure/"}
         ] do
       conn = get(from)
       assert conn.status == 301, from

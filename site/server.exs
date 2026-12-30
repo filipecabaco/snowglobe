@@ -133,6 +133,9 @@ defmodule Site do
   get("/apphost", fn conn -> page(conn, "/apphost/") end)
   get("/docs", fn conn -> page(conn, "/docs/") end)
   get("/docs/:slug", fn conn -> page(conn, "/docs/#{conn.params["slug"]}/") end)
+  # The Clojure demo took the Java one's place: shared links and posts still work
+  get("/java", fn conn -> moved(conn, "/clojure/") end)
+  get("/card/java", fn conn -> moved(conn, "/card/clojure/") end)
   get("/card/:dir", fn conn -> page(conn, "/card/#{conn.params["dir"]}/") end)
 
   unmatched(fn conn -> files(conn) end)
