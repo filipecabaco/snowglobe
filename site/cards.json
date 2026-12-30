@@ -156,20 +156,18 @@
       ]
     },
     {
-      "dir": "java",
-      "name": "Java + Gson",
-      "prompt": "jshell>",
-      "about": "jshell on OpenJDK 11, with Gson",
+      "dir": "clojure",
+      "name": "Clojure",
+      "prompt": "user=>",
+      "about": "Clojure's REPL on OpenJDK 21, with data.json",
       "lines": [
-        "jshell> record Point(int x, int y) {}",
-        "|  created record Point",
-        "jshell> gson.toJson(new Point(1, 2))",
-        "$4 ==> \"{\\n  \\\"x\\\": 1,\\n  \\\"y\\\": 2\\n}\"",
-        "jshell> gson.fromJson(\"{\\\"x\\\": 3, \\\"y\\\": 4}\", Point.class)",
-        "$5 ==> Point[x=3, y=4]",
-        "jshell> JsonParser.parseString(\"{\\\"a\\\": [1, 2, 3]}\")",
-        "   ...>   .getAsJsonObject().get(\"a\")",
-        "$6 ==> [1,2,3]"
+        "user=> (json/write-str {:name \"Ada\" :born 1815})",
+        "\"{\\\"name\\\":\\\"Ada\\\",\\\"born\\\":1815}\"",
+        "user=> (json/read-str \"{\\\"x\\\": 3, \\\"y\\\": 4}\"",
+        "         :key-fn keyword)",
+        "{:x 3, :y 4}",
+        "user=> (reduce + (filter odd? (range 100)))",
+        "2500"
       ]
     },
     {

@@ -4,13 +4,13 @@
 > files (GitHub Pages works; no server runs the program) that opens in a browser tab, runs from
 > one binary with no Docker, daemon, root or KVM, or serves as a sandbox that agents and job
 > runners drive. It starts in about a second: the site is a snapshot taken once the app was
-> ready. Under it is real Linux on a 64-bit ARM CPU emulated in WebAssembly (armless), so
+> ready. Its programs are real Linux ones on a 64-bit ARM CPU emulated in WebAssembly (armless), so
 > guests must be arm64 Alpine images (FROM alpine, built for arm64, or FROM arm64v8/alpine) and
 > run slower than native.
 
-Live demos: https://snowglobe.build/ (Supabase, Elixir IEx, PostgreSQL,
-Elixir + Postgres, Python + Rich, TypeScript + Zod, Go + Bubble Tea, Rust + clap, Java + Gson,
-curl + jq, DuckDB). Docs: https://snowglobe.build/docs/ (guides and the full CLI
+Live demos: https://snowglobe.build/ (Conduit + Supabase, Supabase, Elixir IEx, PostgreSQL,
+Elixir + Postgres, Python + Rich, TypeScript + Zod, Go + Bubble Tea, Rust + clap, Clojure + data.json,
+DuckDB, React + Vite, curl + jq, and Ollama and llama.cpp on the visitor's GPU). Docs: https://snowglobe.build/docs/ (guides and the full CLI
 reference). Source: https://github.com/filipecabaco/snowglobe
 Skills for coding agents, one per task: `npx skills add filipecabaco/snowglobe`.
 
@@ -310,7 +310,18 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - The exercises also make the site's JIT profile (`system/jit-profile.bin`): the code they ran, which the page
   compiles as it starts, on every CPU. Exercises like what visitors do are what makes a site faster first.
 - `--machine JSON` / `snowglobe.machine`: armless's options for the speed of the page's machine, e.g.
-  `{"jit_threshold":8192}`. The defaults suit nearly every site; it doesn't apply natively.
+  `{"jit_threshold":8192}`: `jit_threshold`, `jit_link` or `jit_simd`. The defaults suit nearly every
+  site; it doesn't apply natively.
+- `--kernel none` / `snowglobe.kernel`: no guest kernel (default: `linux`). The image's command runs on
+  its own and the machine answers its system calls: a smaller snapshot, cheaper system calls. The page
+  runs it on `--cpus`, the build and native runs on `--build-cpus`. Keep the kernel for a program that
+  uses inotify (Vite's dev server), for a job's memory, CPU and process limits, or to run natively in
+  hardware. What programs can use: https://armless.dev/docs/user-mode
+- `snowglobe.nokernel-memory` (label only): guest RAM with `--kernel none`, when the program needs
+  other than with a kernel.
+- `--build-cpus N` / `snowglobe.build-cpus`: CPUs to boot on before the snapshot (default: the larger
+  of `--cpus` and 4).
+- `--jit on|off` / `snowglobe.jit`: `off` keeps the interpreter, slower and smaller (default `on`).
 - `--network fetch` / `snowglobe.network`: give the guest a network (default `none`).
 - `--gpu on` / `snowglobe.gpu`: let the guest compute on the visitor's GPU (natively, the host's;
   default `off`; experimental). Programs that use Vulkan need no change: the build puts armless's
@@ -333,7 +344,6 @@ SHA256SUMS, installs to ~/.local/bin; `SNOWGLOBE_VERSION`, `SNOWGLOBE_INSTALL_DI
 - `--memory-limits`: boot the guest with its kernel's memory cgroup controller, so jobs may ask for
   `memory_limit_mb` (off by default: it costs fork-heavy jobs ~5%; a job asking for it on a site
   built without it fails, saying so). `cpus_limit` and `pids_limit` need nothing.
-- `--no-chunks`: don't split large files into content-defined chunks.
 - `--agent` / `snowglobe.agent="true"`: make the machine one of the agent page's, `/agent/` (below). Off by default. With `snowglobe.agent-purpose` (one line: what it is good for) and `snowglobe.agent-sample` (a command to try), the page lists it. `snowglobe.agent-name` names the machine on the page when its site's directory is called something else (the page's `python` is built from `examples/python-agent`, which has a network for `pip install`; `examples/python`, the page at `/python/`, has none).
 - `snowglobe.agent-name`: the machine's name on the agent page, when its site's directory has another (see `python` below).
 - `--agent-exposed-to ORIGIN` (repeatable) / `snowglobe.agent-exposed-to` (JSON array): also share the agent page's WebMCP tools with these https origins (default: none). The page shares its one set of tools with an origin only if every one of its machines does.
@@ -603,7 +613,7 @@ For example: write `/root/data.csv` in `python`, `copy_file` it to `duckdb`, que
 `duckdb -csv -c "select count(*) from 'data.csv'"`, export a CSV, and load it into `postgres` with
 `psql -h /run/postgresql -U postgres -c "\copy t from '/root/x.csv' csv header"`.
 
-The other runs (IEx, TypeScript, Go, Rust, curl + jq, Elixir + Postgres and Java) are for people,
+The other runs (IEx, TypeScript, Go, Rust, curl + jq, Elixir + Postgres and Clojure) are for people,
 on the landing page, not on the agent page.
 
 ## The fleet page (`/fleet/`)

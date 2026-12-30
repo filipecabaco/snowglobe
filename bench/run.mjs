@@ -26,7 +26,7 @@
 //   --name NAME          the site's name in the results (its directory's name); one site only
 //   --retries N          retry a failed repetition this many times (1)
 //   --machine JSON       the machine's options, over those the site was built with, e.g.
-//                        '{"jit_threshold":1024}' (tune.mjs tries them so)
+//                        '{"jit_threshold":1024}'
 //   --channel NAME       an installed browser instead of Playwright's Chromium, e.g. chrome
 //   --headed             show the browser
 //

@@ -46,12 +46,6 @@ type File struct {
 	Size int64  // uncompressed size of the blob
 }
 
-// Options change how a filesystem is converted.
-type Options struct {
-	// NoChunks keeps every file in one blob, however large: the format armless 0.2.x reads
-	NoChunks bool
-}
-
 // Result describes a converted filesystem.
 type Result struct {
 	Entries   int
@@ -82,13 +76,13 @@ type blob struct {
 }
 
 // Convert reads a tar stream and writes filesystem.json and filesystem/ under outDir.
-func Convert(r io.Reader, outDir string, o Options) (*Result, error) {
+func Convert(r io.Reader, outDir string) (*Result, error) {
 	blobsDir := filepath.Join(outDir, "filesystem")
 	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		return nil, err
 	}
 
-	entries, err := readAndStore(tar.NewReader(r), blobsDir, o)
+	entries, err := readAndStore(tar.NewReader(r), blobsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +112,7 @@ type job struct {
 
 // readAndStore walks the tar sequentially and hands regular file contents to a worker pool that
 // hashes, compresses and writes them.
-func readAndStore(tr *tar.Reader, blobsDir string, o Options) ([]*entry, error) {
+func readAndStore(tr *tar.Reader, blobsDir string) ([]*entry, error) {
 	var (
 		entries []*entry
 		mu      sync.Mutex
@@ -143,7 +137,7 @@ func readAndStore(tr *tar.Reader, blobsDir string, o Options) ([]*entry, error) 
 
 			for j := range jobs {
 				parts := [][]byte{j.data}
-				chunked := !o.NoChunks && len(j.data) >= ChunkThreshold
+				chunked := len(j.data) >= ChunkThreshold
 				if chunked {
 					parts = chunks(j.data)
 				}

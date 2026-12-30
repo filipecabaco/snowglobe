@@ -72,9 +72,6 @@ type Options struct {
 	// BuildCPUs boots and warms the guest on more CPUs than it ships with; the snapshot keeps
 	// CPUs. Default: max(CPUs, DefaultBuildCPUs)
 	BuildCPUs int
-	// NoChunks keeps every guest file in one blob, however large: the filesystem format armless
-	// 0.2.x reads. By default files of 2 MiB and more are stored in content-defined chunks.
-	NoChunks bool
 	// Sandbox snapshots for running natively (snowglobe run, a bundle) rather than in a page:
 	// the guest keeps its file cache, and exercises run before the snapshot instead of after
 	Sandbox bool
@@ -346,7 +343,7 @@ func Run(o Options, version string) error {
 				files = append(files, trusted...)
 			}
 			return files, nil
-		}, filepath.Join(out, "system"), o.NoChunks)
+		}, filepath.Join(out, "system"))
 		if err == nil {
 			fmt.Printf("    %d entries, %d MB uncompressed, %d unique files\n", fs.Entries, fs.TotalSize>>20, len(fs.Blobs))
 		}
@@ -890,7 +887,7 @@ func hardwareBootHere() bool {
 
 // flattenRootfs streams the image's flattened layers (the boot layer among them) straight into
 // the converter.
-func flattenRootfs(img *oci.Image, top func(under oci.Tree) ([]oci.File, error), systemDir string, noChunks bool) (*rootfs.Result, error) {
+func flattenRootfs(img *oci.Image, top func(under oci.Tree) ([]oci.File, error), systemDir string) (*rootfs.Result, error) {
 	tmp, err := os.MkdirTemp("", "snowglobe-layers-")
 	if err != nil {
 		return nil, err
@@ -898,7 +895,7 @@ func flattenRootfs(img *oci.Image, top func(under oci.Tree) ([]oci.File, error),
 	defer os.RemoveAll(tmp)
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(oci.Flatten(img.Layers, top, tmp, pw)) }()
-	res, err := rootfs.Convert(pr, systemDir, rootfs.Options{NoChunks: noChunks})
+	res, err := rootfs.Convert(pr, systemDir)
 	_ = pr.CloseWithError(err)
 	return res, err
 }

@@ -8,8 +8,7 @@ import (
 
 func TestParseMachineOptions(t *testing.T) {
 	for _, same := range []string{
-		`{"jit_threshold":8192}`, `{"jit_link":"loop","large_tlb":false}`, `{"jit_link":false,"jit_merge":true}`,
-		`{"jit_simd":false,"jit_sqrt":false,"jit_smp_stores":false,"long_runs":false,"write_filter":false}`,
+		`{"jit_threshold":8192}`, `{"jit_link":"loop","jit_simd":false}`, `{"jit_link":false,"jit_simd":true}`,
 	} {
 		m, err := ParseMachineOptions(same)
 		if err != nil {
@@ -24,7 +23,7 @@ func TestParseMachineOptions(t *testing.T) {
 			t.Errorf("%q: %+v, %v", none, m, err)
 		}
 	}
-	for _, bad := range []string{`{"jit_treshold":1}`, `{"memory_mb":1}`, `{"jit_threshold":0}`, `{"jit_threshold":-1}`, `{"jit_threshold":"1"}`, `{"jit_link":true}`, `{"jit_merge":1}`, `{} {}`, `fast`, `[]`} {
+	for _, bad := range []string{`{"jit_treshold":1}`, `{"memory_mb":1}`, `{"jit_threshold":0}`, `{"jit_threshold":-1}`, `{"jit_threshold":"1"}`, `{"jit_link":true}`, `{"jit_simd":1}`, `{"jit_merge":false}`, `{} {}`, `fast`, `[]`} {
 		if m, err := ParseMachineOptions(bad); err == nil {
 			t.Errorf("%s was taken as %+v", bad, m)
 		}

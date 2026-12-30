@@ -17,8 +17,8 @@ The catch: guests are 64-bit ARM Alpine images, emulated by [armless](https://gi
 (ARM compiled to WebAssembly), so they run slower than native.
 
 **[▶ Try the demos](https://snowglobe.build/)**: [Conduit + Supabase](examples/conduit/) (a blogging app and its backend in one VM), Supabase (its native stack and a small app on it), Elixir IEx, PostgreSQL, Elixir + Postgres, Python + Rich, TypeScript + Zod,
-Go + Bubble Tea, Rust + clap, Java + Gson, and curl + jq (plain Alpine tools, online through your browser), each a small
-project in [`examples/`](examples) running in the browser.
+Go + Bubble Tea, Rust + clap, Clojure + data.json, DuckDB, React + Vite, curl + jq (plain Alpine tools, online through your browser),
+and Ollama and llama.cpp on your GPU, each a small project in [`examples/`](examples) running in the browser.
 
 **[📖 Read the docs](https://snowglobe.build/docs/)**: getting started, building,
 networking, running headlessly, driving it from agents and programs, isolation, and the CLI
@@ -45,7 +45,7 @@ The docs live on the site, written for people using snowglobe:
 docs' frame, [`site/templates/docs.html.eex`](site/templates/docs.html.eex)).
 
 - [Getting started](https://snowglobe.build/docs/): what you need, install, your first site
-- [Building a site](https://snowglobe.build/docs/building/): labels and flags, readiness, exercises and the warm pack, CPUs, building without Docker
+- [Building a site](https://snowglobe.build/docs/building/): labels and flags, readiness, with a kernel or without, exercises and the warm pack, CPUs, building without Docker
 - [Networking](https://snowglobe.build/docs/networking/): HTTP(S) and WebSockets through the browser, tunnels for other TCP, credentials
 - [Running outside a browser](https://snowglobe.build/docs/running/): sessions, instances, shared memory, sites from a URL, one executable
 - [For agents and programs](https://snowglobe.build/docs/agents/): `sh`, `cp`, forks, MCP, limits and logs
@@ -77,7 +77,7 @@ in `site/cards.json` names it.
 ## Development checks
 
 Run `go test ./...`, `node --test internal/site/sessions.test.cjs internal/site/agent.test.cjs` and `node --test
-bench/lib.test.mjs bench/server.test.mjs bench/tune.test.mjs` (Node 22+; no npm packages needed), or `mise run test`.
+bench/lib.test.mjs bench/server.test.mjs` (Node 22+; no npm packages needed), or `mise run test`.
 `snowglobe-vm` has its own tests: `cargo test` in `internal/tools/runtime` (the job launcher's run
 on a pty and killed with ctrl-c on Linux only; CI runs them under dash and BusyBox ash). The
 end-to-end suite drives the CLI against a built site, natively and in Docker (jobs, kills,
@@ -123,13 +123,6 @@ Its options (repetitions, scenarios, the link's speed) are listed at the top of 
 `node bench/report.mjs bench-results --baseline FILE` compares results with an earlier run's
 (`node bench/report.mjs DIR --combine FILE` makes one).
 
-`node bench/tune.mjs dist/python` looks for armless options (`jit_threshold` and the others of
-`--machine`) that the site's `exercise` commands run faster with than with the defaults. It tries each
-between two visits with the defaults, tries what looked faster again, and prints what is left as a
-label for the Dockerfile. It takes 20 minutes to an hour on a computer doing little else, and armless's
-defaults are hard to beat: 4% on a Python site, nothing on the Supabase one. `--only jit_threshold`
-tries less. What wins in Chromium goes for every browser, so check the site in the others.
-
 In CI every site job benchmarks its site, and the `bench-report` job of the same run turns the
 results into one report: in the run's summary and, on a pull request, in one comment updated by
 each run. It leads with a verdict, then a table per demo of cold, warm, 4G cold and workload
@@ -161,7 +154,7 @@ new one.
 ```sh
 mise install       # Go, pinned in mise.toml
 mise run test
-mise run build     # build all ten demos into dist/ (a few minutes)
+mise run build     # build every demo into dist/
 mise run serve     # the site (site/server.exs) with the demos in dist/, at http://localhost:8000
 ```
 
@@ -172,11 +165,11 @@ on one shared CPU and 256 MB ([`site/Dockerfile`](site/Dockerfile),
 [`site/fly.toml`](site/fly.toml)). The blob store stays on `refs/snowglobe/blobs`, served by
 raw.githubusercontent.com. `elixir site/test/server_test.exs` tests the server.
 
-To release, change [`VERSION`](VERSION) in a pull request (`0.3.0`, or `0.3.0-rc.1` for a
+To release, change [`VERSION`](VERSION) in a pull request (`X.Y.Z`, or `X.Y.Z-rc.1` for a
 prerelease). Once it's on `main`, [`release.yml`](.github/workflows/release.yml) runs the same
 checks, tags `v<VERSION>` on that commit, publishes the tools image and puts the binaries on a
-GitHub release. A version that is tagged already releases nothing; pushing a tag by hand still
-releases it as before.
+GitHub release. A version that is tagged already releases nothing; pushing a tag by hand
+releases it too.
 
 ```
 cmd/snowglobe/        the CLI (and its end-to-end tests)
