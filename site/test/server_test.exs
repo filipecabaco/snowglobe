@@ -52,6 +52,10 @@ defmodule SiteServerTest do
     end
   end
 
+  test "every page has an icon, or a browser asks for /favicon.ico" do
+    for {path, {html, _, _}} <- Site.pages(), do: assert(html =~ ~s(<link rel="icon" href="data:), inspect(path))
+  end
+
   test "a page's address without its slash, or as index.html, is sent to it" do
     for {from, to} <- [
           {"/agent", "/agent/"},

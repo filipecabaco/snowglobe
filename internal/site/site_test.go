@@ -315,15 +315,15 @@ func TestBuildFilesCarryTheAssetVersion(t *testing.T) {
 	// Every script and stylesheet the page loads
 	tags := regexp.MustCompile(`(?:src|href)="([^"]+)"`).FindAllStringSubmatch(page, -1)
 	for _, m := range tags {
-		if strings.HasPrefix(m[1], "../agent/") {
-			continue // another page
+		if strings.HasPrefix(m[1], "../agent/") || strings.HasPrefix(m[1], "data:") {
+			continue // another page, or the icon, which is in this one
 		}
 		if !strings.HasSuffix(m[1], "?v="+version) {
 			t.Errorf("%s isn't versioned", m[1])
 		}
 	}
-	if len(tags) < 8 {
-		t.Errorf("want the stylesheet and seven scripts, got %d", len(tags))
+	if len(tags) < 9 {
+		t.Errorf("want the icon, the stylesheet and seven scripts, got %d", len(tags))
 	}
 	// Every file the machine and the page fetch
 	for _, url := range []string{
@@ -436,5 +436,13 @@ func mustSymlink(t *testing.T, oldname, newname string) {
 	t.Helper()
 	if err := os.Symlink(oldname, newname); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Without one a browser asks the site for /favicon.ico, which isn't there
+func TestThePageHasAnIcon(t *testing.T) {
+	page, _ := render(t, Page{Title: "x", MemoryMB: 128, CPUs: 1, Network: "none"})
+	if !strings.Contains(page, `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'`) {
+		t.Error("the page has no icon")
 	}
 }
